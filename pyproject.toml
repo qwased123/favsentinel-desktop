@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "favsentinel"
+dynamic = ["version"]
+description = "收藏夹守望 —— B 站收藏夹自动备份 + 失效守望工具"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = []
+
+[project.optional-dependencies]
+download = ["yt-dlp>=2024.1.1", "imageio-ffmpeg>=0.4.9"]
+desktop = ["PySide6-Essentials>=6.8,<7", "qrcode>=7.4", "pypng>=0.20220715.0"]
+build = ["pyinstaller>=6.0"]
+
+[project.scripts]
+favsentinel = "favsentinel.cli:main"
+
+[project.gui-scripts]
+favsentinel-desktop = "favsentinel.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.dynamic]
+# 版本只有一处：src/favsentinel/__init__.py 的 __version__
+version = { attr = "favsentinel.__version__" }
+
+[tool.ruff]
+# pyflakes 级别的真错 + 两条便宜的严格性：BLE001（宽 except 必须显式声明）
+# 与 RUF100（noqa 必须真的在挡东西）。其余噪音规则（N/D/S…）不启用，别一次全开把仓库淹了。
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "BLE", "RUF100"]

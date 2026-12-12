@@ -1,0 +1,132 @@
+name: Linux desktop build
+on:
+  workflow_dispatch:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  secret-scan:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan Git history for secrets
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o gitleaks.tar.gz
+          echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  gitleaks.tar.gz' | sha256sum -c -
+          tar -xzf gitleaks.tar.gz gitleaks
+          ./gitleaks git --redact --no-banner --log-opts=--all "$GITHUB_WORKSPACE"
+  # 日常提交的快速门禁：只跑离线测试，不做打包（打包在 tag 与手动触发时跑）
+  test:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libopengl0 libxkbcommon0
+          python -m pip install '.[desktop]' ruff
+      - name: Lint
+        run: python -m ruff check src tests packaging
+      - name: Offline tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m unittest discover -s tests -v
+  appimage:
+    needs: [test, secret-scan]
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          sudo apt-get update
+          # libxcb-* 除了让构建机的 xvfb 起窗，也用作随包库的来源
+          sudo apt-get install -y libegl1 libopengl0 libxcb-cursor0 libxkbcommon-x11-0 \
+            libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-util1 xvfb
+          python -m pip install '.[desktop,build]' imageio-ffmpeg
+      - name: Offline tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m unittest discover -s tests -v
+      - name: Fetch tools and record versions/checksums
+        run: |
+          mkdir -p "$RUNNER_TEMP/favsentinel"
+          curl -fL --retry 3 https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.06/yt-dlp_linux -o "$RUNNER_TEMP/favsentinel/yt-dlp"
+          curl -fL --retry 3 https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage -o "$RUNNER_TEMP/appimagetool"
+          echo "babeaad74de6d6457ea026b3934fff8de57e0d65a353d93895957af07c427046  $RUNNER_TEMP/favsentinel/yt-dlp" | sha256sum -c -
+          echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $RUNNER_TEMP/appimagetool" | sha256sum -c -
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/yt-dlp/yt-dlp/2026.12.06/THIRD_PARTY_LICENSES.txt -o "$RUNNER_TEMP/yt-dlp-licenses.txt"
+          echo "510233b06ab5222b087d3384ac82ee3f369fde9991fb71e08175d88b72383584  $RUNNER_TEMP/yt-dlp-licenses.txt" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/appimagetool" "$RUNNER_TEMP/favsentinel/yt-dlp"
+          {
+            echo "fetched_at=$(date -u +%FT%TZ)"
+            echo "yt-dlp_version=$("$RUNNER_TEMP/favsentinel/yt-dlp" --version)"
+            echo "yt-dlp_linux_sha256=$(sha256sum "$RUNNER_TEMP/favsentinel/yt-dlp" | cut -d' ' -f1)"
+            echo "appimagetool_sha256=$(sha256sum "$RUNNER_TEMP/appimagetool" | cut -d' ' -f1)"
+          } | tee "$RUNNER_TEMP/tools-checksums.txt"
+      - name: Build self-contained desktop package
+        run: |
+          python packaging/build.py --output "$RUNNER_TEMP/favsentinel" --ytdlp "$RUNNER_TEMP/favsentinel/yt-dlp"
+          appdir="$RUNNER_TEMP/favsentinel/FavSentinel.AppDir"
+          docs="$appdir/usr/share/doc/favsentinel"
+          install -m 644 "$RUNNER_TEMP/yt-dlp-licenses.txt" "$docs/licenses/"
+          "$appdir/usr/bin/tools/ffmpeg" -version > "$docs/ffmpeg-build.txt"
+          "$appdir/usr/bin/tools/yt-dlp" --version > "$docs/yt-dlp-version.txt"
+          ARCH=x86_64 "$RUNNER_TEMP/appimagetool" --appimage-extract-and-run "$RUNNER_TEMP/favsentinel/FavSentinel.AppDir" "$RUNNER_TEMP/FavSentinel-x86_64.AppImage"
+          cd "$RUNNER_TEMP"
+          sha256sum FavSentinel-x86_64.AppImage > SHA256SUMS
+      - name: Frozen CLI smoke test
+        shell: bash
+        run: |
+          set -o pipefail
+          app="$RUNNER_TEMP/FavSentinel-x86_64.AppImage"
+          want="favsentinel $(python -c 'import favsentinel; print(favsentinel.__version__)')"
+          got="$("$app" --appimage-extract-and-run --version)"
+          echo "版本：$got（期望 $want）"
+          test "$got" = "$want"
+          # 随包二进制也要真的能跑（此前只有人工验证过）
+          "$RUNNER_TEMP/favsentinel/FavSentinel.AppDir/usr/bin/tools/yt-dlp" --version
+          "$RUNNER_TEMP/favsentinel/FavSentinel.AppDir/usr/bin/tools/ffmpeg" -version | head -1
+          # 随包的 xcb 库一个都不能少：少了 Qt 平台插件在干净系统上加载不了
+          for lib in libxcb-cursor.so.0 libxcb-icccm.so.4 libxcb-keysyms.so.1 libxcb-shape.so.0 libxcb-util.so.1; do
+            test -f "$RUNNER_TEMP/favsentinel/FavSentinel.AppDir/usr/lib/$lib" || { echo "缺 $lib"; exit 1; }
+          done
+      - name: GUI starts under Xvfb
+        run: |
+          app="$RUNNER_TEMP/FavSentinel-x86_64.AppImage"
+          # 诊断：xcb 插件缺什么库（缺库时这一行就是答案）
+          dpkg -l | grep -E "libxcb|libxkbcommon" | awk '{print $2, $3}' || true
+          ldd "$RUNNER_TEMP/favsentinel/FavSentinel.AppDir/usr/bin/_internal/PySide6/Qt/plugins/platforms/libqxcb.so" \
+            | grep "not found" || echo "libqxcb 依赖齐全（系统库层面）"
+          ls "$RUNNER_TEMP/favsentinel/FavSentinel.AppDir/usr/lib" || true
+          cfg=$(mktemp -d)
+          # 真起窗口（Xvfb 提供 X11）：timeout 杀掉时退出码 124 才说明它一直活着
+          # 若提前退出（缺 Qt 插件 / 缺 xcb 库），退出码不是 124，这一步就红。
+          set +e
+          XDG_CONFIG_HOME="$cfg/c" XDG_CACHE_HOME="$cfg/k" timeout 10 \
+            xvfb-run -a "$app" --appimage-extract-and-run > /tmp/gui.log 2>&1
+          code=$?
+          set -e
+          cat /tmp/gui.log | tail -20
+          if grep -qi "could not load the Qt platform plugin" /tmp/gui.log; then
+            echo "Qt 平台插件加载失败（缺系统 xcb 库？）"; exit 1; fi
+          test "$code" -eq 124 || { echo "窗口没撑到 10 秒，退出码 $code"; exit 1; }
+          echo "GUI 在 Xvfb 下存活 10 秒"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FavSentinel-Linux-x86_64
+          path: |
+            ${{ runner.temp }}/FavSentinel-x86_64.AppImage
+            ${{ runner.temp }}/SHA256SUMS
+            ${{ runner.temp }}/tools-checksums.txt
