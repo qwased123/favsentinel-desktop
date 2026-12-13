@@ -183,6 +183,16 @@ class TestWindowsIcoGenerator(unittest.TestCase):
         finally:
             api.ssl_context.cache_clear()
 
+    def test_inno_setup_script_is_utf8_bom_and_current_user_mode(self):
+        iss = ROOT / "packaging/favsentinel.iss"
+        raw = iss.read_bytes()
+        self.assertTrue(raw.startswith(b"\xef\xbb\xbf"), "Inno Setup Unicode .iss 必须带 UTF-8 BOM")
+        text = raw.decode("utf-8-sig")
+        self.assertIn("PrivilegesRequired=lowest", text)
+        self.assertIn("DisableDirPage=no", text)
+        self.assertIn("OutputBaseFilename=FavSentinel-Windows-x86_64-Setup", text)
+        self.assertIn("FavSentinelScan", text)
+
 
 if __name__ == "__main__":
     unittest.main()

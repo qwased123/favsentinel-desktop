@@ -2,6 +2,10 @@
 
 以下按源码版本整理，早期版本仅作功能沿革参考。
 
+## 未发布
+
+- 新增 Windows 当前用户模式图形化一键安装程序（`FavSentinel-Windows-x86_64-Setup.exe`，基于 Inno Setup，支持自选安装目录、免管理员权限安装、快捷方式与卸载自动清理计划任务），同时保留便携压缩包。
+
 ## 0.14.1
 
 - 新增 Windows（x64）桌面支持与独立便携打包（`packaging/build_windows.py`、`.github/workflows/windows.yml`），适配 Windows 任务计划程序、系统原生 Toast 通知、命名管道单实例、跨平台文件锁与 `certifi` 根证书。

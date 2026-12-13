@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 from importlib.metadata import distribution
+import os
 from pathlib import Path
 import shutil
 import struct
@@ -147,6 +148,53 @@ def _zip_dir(source_dir: Path, zip_path: Path) -> None:
                 zf.write(file_path, arcname.as_posix())
 
 
+def find_iscc(explicit: Path | None = None) -> Path | None:
+    """Locate Inno Setup 6 compiler (ISCC.exe)."""
+    if explicit is not None:
+        return explicit if explicit.is_file() else None
+    for name in ("ISCC.exe", "iscc"):
+        found = shutil.which(name)
+        if found:
+            return Path(found)
+    candidates = [
+        Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Inno Setup 6" / "ISCC.exe",
+        Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Inno Setup 6" / "ISCC.exe",
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Inno Setup 6" / "ISCC.exe",
+    ]
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _app_version() -> str:
+    sys.path.insert(0, str(ROOT / "src"))
+    import favsentinel
+
+    return str(favsentinel.__version__)
+
+
+def build_installer(bundle: Path, output: Path, ico_path: Path, iscc: Path, version: str) -> Path:
+    iss_path = ROOT / "packaging" / "favsentinel.iss"
+    if not iss_path.is_file():
+        raise FileNotFoundError(f"Missing Inno Setup script: {iss_path}")
+    subprocess.run(
+        [
+            str(iscc),
+            f"/DAppVersion={version}",
+            f"/DSourceDir={bundle}",
+            f"/DOutputDir={output}",
+            f"/DIconFile={ico_path}",
+            str(iss_path),
+        ],
+        check=True,
+    )
+    setup_exe = output / "FavSentinel-Windows-x86_64-Setup.exe"
+    if not setup_exe.is_file():
+        raise FileNotFoundError(f"Inno Setup did not produce expected installer: {setup_exe}")
+    return setup_exe
+
+
 def main() -> None:
     if sys.platform != "win32":
         raise SystemExit("build_windows.py 需在 Windows 环境执行（Linux 打包请使用 packaging/build.py）")
@@ -156,6 +204,9 @@ def main() -> None:
     parser.add_argument("--ytdlp", required=True, type=Path, help="Windows standalone yt-dlp.exe binary")
     parser.add_argument("--ytdlp-license", type=Path, default=None, help="Optional yt-dlp license file")
     parser.add_argument("--no-zip", action="store_true", help="Skip creating FavSentinel-Windows-x86_64.zip")
+    parser.add_argument("--installer", action="store_true", help="Require building Inno Setup graphical installer")
+    parser.add_argument("--no-installer", action="store_true", help="Skip building Inno Setup installer")
+    parser.add_argument("--iscc", type=Path, default=None, help="Path to Inno Setup ISCC.exe")
     args = parser.parse_args()
 
     output = args.output.resolve()
@@ -223,12 +274,27 @@ def main() -> None:
 
     _collect_notices(bundle, args.ytdlp_license)
 
+    artifacts: list[Path] = []
+    if not args.no_installer:
+        iscc = find_iscc(args.iscc)
+        if iscc is None:
+            if args.installer:
+                raise SystemExit("Inno Setup compiler (ISCC.exe) not found")
+        else:
+            setup_exe = build_installer(bundle, output, ico_path, iscc, _app_version())
+            artifacts.append(setup_exe)
+            print(setup_exe)
+
     if not args.no_zip:
         zip_path = output / "FavSentinel-Windows-x86_64.zip"
         _zip_dir(bundle, zip_path)
-        digest = _sha256_file(zip_path)
-        (output / "SHA256SUMS").write_text(f"{digest}  {zip_path.name}\n", encoding="utf-8")
+        artifacts.append(zip_path)
         print(zip_path)
+
+    if artifacts:
+        lines = [f"{_sha256_file(path)}  {path.name}" for path in artifacts]
+        with (output / "SHA256SUMS").open("w", encoding="utf-8", newline="\n") as fh:
+            fh.write("\n".join(lines) + "\n")
     else:
         print(bundle)
 

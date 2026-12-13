@@ -29,6 +29,11 @@ FavSentinel 自有代码使用 MIT 许可。通过 pip 安装时，依赖由用�
 - https://pyinstaller.org/en/stable/license.html
 - 构建工具，冻结应用包含其引导程序，适用上游的引导程序例外条款。
 
+## Inno Setup — Inno Setup License（Windows 安装程序）
+
+- https://jrsoftware.org/files/is/license.txt
+- 用于封装 Windows 图形化一键安装程序（`FavSentinel-Windows-x86_64-Setup.exe`）。
+
 ## certifi — MPL-2.0（Windows 便携包）
 
 - https://github.com/certifi/python-certifi

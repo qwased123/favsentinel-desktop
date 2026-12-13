@@ -29,10 +29,11 @@ chmod +x FavSentinel-x86_64.AppImage &&
 ./FavSentinel-x86_64.AppImage
 ```
 
-- **Windows（x64 便携包）**：校验 `FavSentinel-Windows-x86_64.zip` 后解压到固定目录，直接双击目录内的 `FavSentinel.exe` 启动（自带独立运行环境、根证书、`yt-dlp.exe` 与 `ffmpeg.exe`，无需额外安装 Python）：
+- **Windows（x64 一键安装程序，推荐）**：下载 `FavSentinel-Windows-x86_64-Setup.exe`，双击按中文向导选择安装目录即可一键完成安装（默认装到当前用户目录 `%LOCALAPPDATA%\Programs\FavSentinel`，无需管理员权限，支持创建桌面/开始菜单快捷方式及标准卸载；如遇 SmartScreen「未知发布者」提示，点击「更多信息 → 仍要运行」）。
+- **Windows（x64 便携压缩包）**：若偏好免安装，下载 `FavSentinel-Windows-x86_64.zip` 解压到固定目录，直接双击 `FavSentinel.exe` 启动（自带独立运行环境、根证书、`yt-dlp.exe` 与 `ffmpeg.exe`，无需额外安装 Python）：
 
 ```powershell
-Get-FileHash FavSentinel-Windows-x86_64.zip -Algorithm SHA256
+Get-FileHash FavSentinel-Windows-x86_64-Setup.exe -Algorithm SHA256
 ```
 
 **从源码启动**
@@ -187,8 +188,8 @@ Linux 与 Windows 采用两套各自独立优化的打包脚本与 CI 流水线�
 
 - **Linux（`.github/workflows/desktop.yml` + `packaging/build.py`）**：在 Ubuntu 22.04 构建 `FavSentinel-x86_64.AppImage`，包含 QtWidgets、Python、独立 `yt-dlp` 和 `ffmpeg`，并把 Qt xcb 平台插件靠 dlopen 现找的 `libxcb-cursor/icccm/keysyms/shape/util` 一并放进 `usr/lib`。CI 先跑离屏单测，再用 `xvfb-run` 真起窗口 10 秒做门禁。运行需要桌面 Linux 的图形驱动、X11/Wayland 会话、`libegl1`/`libopengl0`/`libxkbcommon-x11-0` 等基础系统库和 glibc ≥ 2.35；定时依赖 systemd 用户会话，通知使用 `notify-send`。
   - 本机构建：安装 `.[desktop,build]` 与 `imageio-ffmpeg`，下载上游 `yt-dlp_linux`，执行 `python packaging/build.py --output <仓库外构建目录> --ytdlp <下载器路径>`，再用 `appimagetool` 封装。系统缺 FUSE 时改用 `.AppImage --appimage-extract-and-run` 启动。
-- **Windows（`.github/workflows/windows.yml` + `packaging/build_windows.py`）**：在 Windows x64 构建独立便携压缩包 `FavSentinel-Windows-x86_64.zip`（含 `SHA256SUMS`），使用 PyInstaller `--windowed --onedir` 生成带多尺寸应用图标的 `FavSentinel.exe`，并随包携带 `certifi` 根证书、独立 `yt-dlp.exe`、`ffmpeg.exe` 与第三方许可说明。定时任务使用 Windows 任务计划程序，桌面通知使用系统原生 Toast。
-  - 本机构建：安装 `.[desktop,build]` 与 `imageio-ffmpeg`，下载上游 `yt-dlp.exe`，执行 `python packaging/build_windows.py --output <仓库外构建目录> --ytdlp <yt-dlp.exe 路径>`。
+- **Windows（`.github/workflows/windows.yml` + `packaging/build_windows.py` + `packaging/favsentinel.iss`）**：在 Windows x64 同时构建**当前用户模式图形化安装程序** `FavSentinel-Windows-x86_64-Setup.exe`（基于 Inno Setup，可自选安装目录、无需管理员权限、卸载自动清理计划任务并保留用户数据）与独立便携压缩包 `FavSentinel-Windows-x86_64.zip`（含 `SHA256SUMS`）。应用使用 PyInstaller `--windowed --onedir` 生成带多尺寸图标的 `FavSentinel.exe`，随包携带 `certifi` 根证书、独立 `yt-dlp.exe`、`ffmpeg.exe` 与第三方许可说明；CI 自动执行静默安装与静默卸载冒烟测试。定时任务使用 Windows 任务计划程序，桌面通知使用系统原生 Toast。
+  - 本机构建：安装 `.[desktop,build]` 与 `imageio-ffmpeg`（如需生成安装程序同时安装 Inno Setup 6），下载上游 `yt-dlp.exe`，执行 `python packaging/build_windows.py --output <仓库外构建目录> --ytdlp <yt-dlp.exe 路径> --installer`。
 
 无论哪个平台，都请将安装包放到长期固定的位置后再启用定时任务；移动或改名后，在设置中重新保存定时配置即可更新任务路径。
 

@@ -64,28 +64,59 @@ jobs:
             "yt-dlp_exe_sha256=$sha"
           ) | Set-Content -Encoding UTF8 (Join-Path $dir "tools-checksums.txt")
           Get-Content (Join-Path $dir "tools-checksums.txt")
-      - name: Build Windows portable package
+      - name: Ensure Inno Setup is available
+        shell: pwsh
+        run: |
+          $iscc = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+          if (-not $iscc -and -not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --no-progress -y
+          }
+      - name: Build Windows installer and portable package
         shell: pwsh
         run: |
           $dir = Join-Path $env:RUNNER_TEMP "favsentinel-win"
-          python packaging/build_windows.py --output $dir --ytdlp (Join-Path $dir "yt-dlp.exe") --ytdlp-license (Join-Path $dir "yt-dlp-licenses.txt")
-      - name: Smoke test bundled binaries
+          python packaging/build_windows.py --output $dir --ytdlp (Join-Path $dir "yt-dlp.exe") --ytdlp-license (Join-Path $dir "yt-dlp-licenses.txt") --installer
+      - name: Smoke test bundled binaries and installer
         shell: pwsh
         run: |
           $dir = Join-Path $env:RUNNER_TEMP "favsentinel-win"
           $bundle = Join-Path $dir "FavSentinel-Windows-x86_64"
+          $setup = Join-Path $dir "FavSentinel-Windows-x86_64-Setup.exe"
           foreach ($rel in @("FavSentinel.exe", "_internal\certifi\cacert.pem", "notices\VERSIONS.txt", "tools\yt-dlp.exe", "tools\ffmpeg.exe")) {
             if (-not (Test-Path (Join-Path $bundle $rel))) {
               throw "Missing bundled file: $rel"
             }
           }
+          if (-not (Test-Path $setup)) {
+            throw "Missing installer: $setup"
+          }
           & (Join-Path $bundle "tools\yt-dlp.exe") --version
           & (Join-Path $bundle "tools\ffmpeg.exe") -version | Select-Object -First 1
+          # Silent install -> verify -> silent uninstall smoke test (current-user mode, custom directory)
+          $installDir = Join-Path $env:RUNNER_TEMP "favsentinel-smoke-install"
+          $instProc = Start-Process -FilePath $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$installDir" -Wait -PassThru
+          if ($instProc.ExitCode -ne 0) {
+            throw "Installer exited with code $($instProc.ExitCode)"
+          }
+          foreach ($rel in @("FavSentinel.exe", "unins000.exe", "_internal\certifi\cacert.pem", "tools\yt-dlp.exe", "tools\ffmpeg.exe")) {
+            if (-not (Test-Path (Join-Path $installDir $rel))) {
+              throw "Missing installed file: $rel"
+            }
+          }
+          $uninstProc = Start-Process -FilePath (Join-Path $installDir "unins000.exe") -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          if ($uninstProc.ExitCode -ne 0) {
+            throw "Uninstaller exited with code $($uninstProc.ExitCode)"
+          }
+          Start-Sleep -Seconds 2
+          if (Test-Path (Join-Path $installDir "FavSentinel.exe")) {
+            throw "FavSentinel.exe still present after uninstall"
+          }
           Get-Content (Join-Path $dir "SHA256SUMS")
       - uses: actions/upload-artifact@v4
         with:
           name: FavSentinel-Windows-x86_64
           path: |
+            ${{ runner.temp }}/favsentinel-win/FavSentinel-Windows-x86_64-Setup.exe
             ${{ runner.temp }}/favsentinel-win/FavSentinel-Windows-x86_64.zip
             ${{ runner.temp }}/favsentinel-win/SHA256SUMS
             ${{ runner.temp }}/favsentinel-win/tools-checksums.txt
