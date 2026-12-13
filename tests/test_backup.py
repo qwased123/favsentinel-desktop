@@ -19,7 +19,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from favsentinel import backup, scan, store
-from support import temp_dir
+from support import can_create_symlinks, temp_dir
 
 
 def tmpdir() -> Path:
@@ -98,7 +98,7 @@ class TestScanDir(unittest.TestCase):
         folder = root / f"同名视频 [{bv}]"
         folder.mkdir()
         archive = root / ".yt-dlp-archive.txt"
-        archive.write_text(f"bilibili {bv}_p1\nbilibili {bv}_p2\n")
+        archive.write_text(f"bilibili {bv}_p1\nbilibili {bv}_p2\n", encoding="utf-8")
         first = root / f"甲 [{bv}_p1].mp4"
         second = folder / f"乙 [{bv}_p2].mp4"
         for path in (first, second):
@@ -109,6 +109,7 @@ class TestScanDir(unittest.TestCase):
         self.assertEqual({r["source"] for r in records}, {"external"})
         self.assertCountEqual([r["kind"] for r in records], ["archive", "merged", "merged"])
 
+    @unittest.skipUnless(can_create_symlinks(), "需要符号链接权限")
     def test_只扫描一层分P文件跳过隐藏目录软链接和其他收藏夹(self):
         root = tmpdir()
         folder = root / "标题"
@@ -116,7 +117,7 @@ class TestScanDir(unittest.TestCase):
         bv = "BV1JhHv6sE1D"
         first = folder / f"甲 [{bv}_p1].mp4"
         first.write_bytes(b"video")
-        (folder / ".yt-dlp-archive.txt").write_text(f"bilibili {bv}_p2\n")
+        (folder / ".yt-dlp-archive.txt").write_text(f"bilibili {bv}_p2\n", encoding="utf-8")
         (folder / f"无关 [{bv}_p2] 单集 [BV193xozaEzB].mp4").write_bytes(b"other")
         other = root / "其他收藏夹"
         outside = tmpdir()
@@ -194,7 +195,7 @@ class TestPlan(unittest.TestCase):
         first, second = "BV1JhHv6sE1D", "BV11Z421N7qE"
         for name in (f"[{first}_p1].mp4", f"[{first}_p2].mp4", "[BV193xozaEzB].mp4", "片段.mp4"):
             (self.old / name).write_bytes(b"video")
-        (self.old / ".yt-dlp-archive.txt").write_text(f"bilibili {second}\n")
+        (self.old / ".yt-dlp-archive.txt").write_text(f"bilibili {second}\n", encoding="utf-8")
         info = backup.preview_source(self.old, {first: "甲", second: "乙"})
         self.assertEqual(info["matched"], {first: "甲"})
         self.assertEqual({Path(p).name for p in info["unmatched"]}, {"[BV193xozaEzB].mp4", "片段.mp4"})
@@ -237,7 +238,7 @@ class TestPlan(unittest.TestCase):
         mid = self.row["media_id"]
         add_video(self.conn, mid, bv)
         own = backup.resolve_own_dir(self.conn, self.row, self.root)
-        (own / ".yt-dlp-archive.txt").write_text(f"bilibili {bv}_p1\nbilibili {bv}_p2\n")
+        (own / ".yt-dlp-archive.txt").write_text(f"bilibili {bv}_p1\nbilibili {bv}_p2\n", encoding="utf-8")
         first = own / "标题" / f"甲 [{bv}_p1].mp4"
         first.parent.mkdir()
         first.write_bytes(b"first")
@@ -272,6 +273,7 @@ class TestPlan(unittest.TestCase):
         self.assertEqual(list(old.iterdir()), [archive])
         self.assertEqual([s["path"] for s in plan["sources"] if not s["writable"]], [str(old)])
 
+    @unittest.skipUnless(can_create_symlinks(), "需要符号链接权限")
     def test_子目录软链接和备份根嵌入只读目录(self):
         (self.root / self.row["title"]).symlink_to(self.old, target_is_directory=True)
         store.add_external_source(self.conn, self.row["media_id"], str(self.old))
@@ -293,7 +295,7 @@ class TestPlan(unittest.TestCase):
         self.assertEqual(backup.resolve_own_dir(self.conn, first, self.root), old)
         paths = scan.export_all(self.conn, str(self.root))
         self.assertEqual(len(set(paths)), 2)
-        self.assertEqual(json.loads((meta / "manifest.json").read_text())["media_id"], "1")
+        self.assertEqual(json.loads((meta / "manifest.json").read_text(encoding="utf-8"))["media_id"], "1")
 
     def test_重复认领失败时保留备注和登记时间(self):
         initial = dict(self._claim())
@@ -341,7 +343,7 @@ class TestPlan(unittest.TestCase):
         own = backup.resolve_own_dir(self.conn, self.row, self.root)
         bv = "BV1JhHv6sE1D"
         add_video(self.conn, self.row["media_id"], bv)
-        (own / ".yt-dlp-archive.txt").write_text(f"bilibili {bv}_p1\nbilibili {bv}_p2\n")
+        (own / ".yt-dlp-archive.txt").write_text(f"bilibili {bv}_p1\nbilibili {bv}_p2\n", encoding="utf-8")
         (own / f"甲 [{bv}_p1].mp4").write_bytes(b"video")
         (own / f"乙 [{bv}_p2].f30080.mp4").write_bytes(b"video")
         plan = backup.plan_for(self.conn, self.row, self.root)
@@ -352,6 +354,7 @@ class TestPlan(unittest.TestCase):
         self.assertEqual(plan["counts"]["with_file"], 1)
         self.assertEqual(plan["to_download"], [])
 
+    @unittest.skipUnless(can_create_symlinks(), "需要符号链接权限")
     def test_坏链接空文件和单条分离流不算成品(self):
         own = backup.resolve_own_dir(self.conn, self.row, self.root)
         for bv in ("BV1JhHv6sE1D", "BV193xozaEzB", "BV11Z421N7qE"):
@@ -368,7 +371,7 @@ class TestPlan(unittest.TestCase):
         self._claim()
         add_video(self.conn, self.row["media_id"], bv)
         own = backup.resolve_own_dir(self.conn, self.row, self.root)
-        (own / ".yt-dlp-archive.txt").write_text(f"bilibili {bv}_p2\n")
+        (own / ".yt-dlp-archive.txt").write_text(f"bilibili {bv}_p2\n", encoding="utf-8")
         (self.old / f"甲 [{bv}_p1].mp4").write_bytes(b"first")
         plan = backup.plan_for(self.conn, self.row, self.root)
         self.assertEqual(plan["counts"]["to_download"], 1)
@@ -571,6 +574,7 @@ class TestPlan(unittest.TestCase):
         self.assertEqual(plan["warnings"][0]["kind"], "archive_only")
         self.assertEqual(plan["warnings"][0]["count"], 1)
 
+    @unittest.skipIf(sys.platform == "win32", "chmod 0o000 仅适用于 POSIX")
     def test_认领目录不可读时保留旧账并给warning(self):
         """外置盘没挂/目录没权限时把账本清零 = GUI 显示已备份 0，下一轮整夹重下。"""
         (self.old / "某视频 [BV1JhHv6sE1D].mp4").write_bytes(b"x" * 10)
@@ -641,7 +645,7 @@ class TestPlan(unittest.TestCase):
     def test_盘点不会顺手造空目录(self):
         add_video(self.conn, self.row["media_id"], "BV1JhHv6sE1D")
         backup.plan_for(self.conn, self.row, str(self.root))
-        self.assertEqual(list(self.root.iterdir()), [], "没下过视频的夹不留空目录")
+        self.assertEqual(list(self.root.iterdir()), [], "没下过视频的夹不留空目录（SPEC §4）")
 
     def test_老库按manifest认领旧标题目录(self):
         old = self.root / "旧标题"

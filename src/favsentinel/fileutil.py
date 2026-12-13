@@ -10,6 +10,8 @@ import os
 import tempfile
 from pathlib import Path
 
+from . import platform_ops
+
 IMAGE_SUFFIXES = (b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n", b"GIF87a", b"GIF89a")
 
 
@@ -40,8 +42,11 @@ def atomic_write(
             if durable:
                 os.fsync(f.fileno())
         if mode is not None:
-            os.chmod(tmp, mode)
-        os.replace(tmp, target)
+            try:
+                os.chmod(tmp, mode)
+            except OSError:
+                pass
+        platform_ops.replace_with_retry(tmp, target)
     except BaseException:  # 写失败（含 Ctrl-C）都要清掉临时文件再抛
         try:
             os.unlink(tmp)

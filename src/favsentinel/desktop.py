@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import logging
 import sys
 import time
 from pathlib import Path
@@ -49,7 +50,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import api, backup, config, jobs, store, theme
+from . import __version__, api, applog, backup, config, jobs, store, theme
 from .desktop_common import APP_TITLE, Page, PAGE_TITLES
 from .desktop_pages import PagesMixin
 from .desktop_videos import VideosMixin
@@ -1001,6 +1002,13 @@ class MainWindow(VideosMixin, BackupMixin, SettingsMixin, PagesMixin, QMainWindo
 
 def run(argv: list[str] | None = None) -> int:
     """启动桌面窗口，返回进程退出码。"""
+    applog.setup_app_logging()
+    logging.getLogger(__name__).info(
+        "桌面端启动 v%s (platform=%s, frozen=%s)",
+        __version__,
+        sys.platform,
+        getattr(sys, "frozen", False),
+    )
     argv = list(sys.argv if argv is None else argv)
     app = QApplication.instance()
     if app is None:
@@ -1014,13 +1022,15 @@ def run(argv: list[str] | None = None) -> int:
 
     instance = SingleInstance()
     if not instance.is_primary:
-        print("收藏夹守望已经在运行。", file=sys.stderr)
+        if sys.stderr is not None:
+            print("收藏夹守望已经在运行。", file=sys.stderr)
         return 0
 
     try:
         config.ensure_dirs()
         window = MainWindow(instance)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
+        logging.getLogger(__name__).exception("桌面界面启动失败")
         QMessageBox.critical(None, APP_TITLE, f"界面启动失败：{_exc_text(exc)}")
         instance.close()
         return 1

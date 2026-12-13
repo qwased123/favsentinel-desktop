@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import json
 import logging
 import os
@@ -17,7 +16,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import api, backup, config, downloader, notify, scan, store
+from . import api, backup, config, downloader, notify, platform_ops, scan, store
 from .fileutil import atomic_write_text
 
 log = logging.getLogger(__name__)
@@ -42,7 +41,7 @@ def exclusive_run(lock_path: str | os.PathLike | None = None):
     fh = open(path, "a+", encoding="utf-8")
     try:
         try:
-            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            platform_ops.lock_file_nb(fh.fileno())
         except OSError as exc:
             raise AlreadyRunning("上一次扫描/备份还没跑完，这轮先跳过") from exc
         fh.seek(0)
@@ -52,7 +51,7 @@ def exclusive_run(lock_path: str | os.PathLike | None = None):
         yield fh
     finally:
         try:
-            fcntl.flock(fh, fcntl.LOCK_UN)
+            platform_ops.unlock_file(fh.fileno())
         finally:
             fh.close()
 
@@ -60,13 +59,11 @@ def exclusive_run(lock_path: str | os.PathLike | None = None):
 def active_round() -> dict:
     """读取由独立定时进程发布的本轮进度。异常退出后锁释放，旧进度即失效。"""
     try:
-        with (config.config_dir() / "run.lock").open(encoding="utf-8") as fh:
+        with (config.config_dir() / "run.lock").open("r+", encoding="utf-8") as fh:
             marker = fh.read(128).split()
             if len(marker) != 2 or marker[0] != "scheduled":
                 return {}
-            try:
-                fcntl.flock(fh, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            except BlockingIOError:
+            if platform_ops.is_file_locked(fh.fileno()):
                 data = json.loads((config.config_dir() / "running.json").read_text(encoding="utf-8"))
                 if isinstance(data, dict) and data.get("id") == marker[1]:
                     return data

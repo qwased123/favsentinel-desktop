@@ -17,11 +17,27 @@
 
 ## 安装与启动
 
-面向 Linux 桌面。使用源码需要 Python 3.10 或更高版本。定时任务需要 systemd 用户会话，桌面通知需要 `notify-send`。
+支持 **Linux 桌面（x86_64）** 与 **Windows（x64）**，两平台提供各自独立优化的便携安装包。使用源码需要 Python 3.10 或更高版本。Linux 定时任务使用 systemd 用户会话、桌面通知使用 `notify-send`；Windows 定时任务使用系统任务计划程序、桌面通知使用系统原生通知。
 
-当前提供源码安装，尚未发布预编译安装包。
+**使用安装包**　从 [Releases](https://github.com/qwased123/favsentinel-desktop/releases) 获取对应平台的安装包和同一版本的 `SHA256SUMS`（旧版安装包可能缺少下文介绍的功能）：
+
+- **Linux（x86_64 AppImage）**：在下载目录校验并启动：
+
+```bash
+sha256sum -c SHA256SUMS &&
+chmod +x FavSentinel-x86_64.AppImage &&
+./FavSentinel-x86_64.AppImage
+```
+
+- **Windows（x64 便携包）**：校验 `FavSentinel-Windows-x86_64.zip` 后解压到固定目录，直接双击目录内的 `FavSentinel.exe` 启动（自带独立运行环境、根证书、`yt-dlp.exe` 与 `ffmpeg.exe`，无需额外安装 Python）：
+
+```powershell
+Get-FileHash FavSentinel-Windows-x86_64.zip -Algorithm SHA256
+```
 
 **从源码启动**
+
+Linux：
 
 ```bash
 git clone https://github.com/qwased123/favsentinel-desktop.git
@@ -31,20 +47,30 @@ python3 -m venv .venv                    # 首次安装
 .venv/bin/python -m favsentinel
 ```
 
+Windows（PowerShell）：
+
+```powershell
+git clone https://github.com/qwased123/favsentinel-desktop.git
+cd favsentinel-desktop
+py -3 -m venv .venv                      # 首次安装
+.\.venv\Scripts\python.exe -m pip install -e ".[desktop,download]"
+.\.venv\Scripts\python.exe -m favsentinel
+```
+
 桌面支持系统托盘时，点 **×** 会隐藏窗口，扫描和下载继续运行。点击托盘图标或再次启动应用可恢复窗口。要退出应用，右键点击托盘图标，选择「退出」。托盘不可用时，点 **×** 仍按原流程退出。
 
 ## 登录与隐私
 
 扫码登录、扫描和下载会连接 B 站及其内容分发服务。下载时程序把登录 Cookie 写入仅当前用户可读写的临时文件，交给 yt-dlp，任务结束时清理。请只使用可信的下载器。桌面通知可能在锁屏上显示收藏信息。
 
-| 默认位置 | 保存内容 |
-| --- | --- |
-| `~/.config/favsentinel/credentials.json` | 未加密的登录凭据，权限为 `0600` |
-| `~/.config/favsentinel/` | 配置、状态库、日志、上次任务结果和失效封面 |
-| `~/.cache/favsentinel/` | 可重新获取的封面缓存 |
-| 备份目录 | 视频、下载账本和隐藏的 `.favsentinel/` 快照 |
+| Linux 默认位置 | Windows 默认位置 | 保存内容 |
+| --- | --- | --- |
+| `~/.config/favsentinel/credentials.json` | `%LOCALAPPDATA%\FavSentinel\credentials.json` | 未加密的登录凭据（Linux 权限 `0600`） |
+| `~/.config/favsentinel/` | `%LOCALAPPDATA%\FavSentinel\` | 配置、状态库、应用与下载日志（`logs/`）、上次任务结果和失效封面 |
+| `~/.cache/favsentinel/` | `%LOCALAPPDATA%\FavSentinel\cache\` | 可重新获取的封面缓存 |
+| 备份目录 | 备份目录 | 视频、下载账本和隐藏的 `.favsentinel/` 快照 |
 
-设置过 XDG 目录时，以 `favsentinel paths` 输出为准。要移除本地登录，先关闭定时任务，等任务结束并从托盘退出，再移除凭据文件。这会保留收藏历史和视频。要撤销已泄露的会话，请同时在 B 站账号安全设置中处理。分享日志和截图前请先[脱敏](SECURITY.md)。
+自定义环境变量或目录时，以 `favsentinel paths` 输出为准。要移除本地登录，先关闭定时任务，等任务结束并从托盘退出，再移除凭据文件。这会保留收藏历史和视频。要撤销已泄露的会话，请同时在 B 站账号安全设置中处理。分享日志和截图前请先[脱敏](SECURITY.md)。
 
 ## 第一次使用
 
@@ -71,7 +97,7 @@ python3 -m venv .venv                    # 首次安装
 
 窗口启动时只读取本地状态和已有封面。主动浏览时可按需补取封面，联网获取和缓存清理在「设置 → 通用」中管理。
 
-每条视频先下载到独立临时目录，核对分 P 和音画轨后移入备份目录。停止任务时，已完成的文件保留。systemd 定时任务独立于窗口运行，重新打开应用可查看进度并请求停止当前一轮。
+每条视频先下载到独立临时目录，核对分 P 和音画轨后移入备份目录。停止任务时，已完成的文件保留。系统定时任务独立于窗口运行，重新打开应用可查看进度并请求停止当前一轮。
 
 **认领和补下**　认领目录保持只读。自有目录与认领目录、其他收藏夹的快照或符号链接冲突时，程序会另选带编号的目录，保留原文件。备份根目录不能设在认领目录内。
 
@@ -113,13 +139,13 @@ python3 -m venv .venv                    # 首次安装
 
 ### 常驻定时扫描是怎么实现的
 
-用 **systemd 用户级 timer**（不是程序里写个循环）—— 窗口关了、电脑重启了依然按时跑：
+交给操作系统原生计划任务托管（不是程序里写个循环）—— 窗口关了、电脑重启了依然按时跑：
 
-- `~/.config/systemd/user/favsentinel-scan.timer` + `favsentinel-scan.service`，由程序按配置生成；
-- 默认 **每天 00:00**，`Persistent=true`（错过的时点开机补一次）；
+- **Linux**：使用 **systemd 用户级 timer**，在 `~/.config/systemd/user/` 下生成 `favsentinel-scan.timer` + `favsentinel-scan.service`，默认 **每天 00:00**，`Persistent=true`（错过的时点开机补一次）；
+- **Windows**：使用 **Windows 任务计划程序** 注册当前用户任务 `FavSentinelScan`（无控制台窗口后台执行），默认 **每天 00:00**，错过时点开机后自动补跑；
 - 每轮先扫描，再按需补下载。有变化、新备份或异常时发送通知。遇到风控会中止本轮并跳过下载。扫描失败的守望夹不会按旧名单下载。连续 3 轮明确返回收藏夹不存在时自动停止守望，断网和风控不计入次数。
-- **手动任务优先**：两者靠文件锁互斥，定时扫描撞上正在跑的手动扫描/备份时，这一轮直接跳过（日志里记一行「跳过」），不排队、不打断手动任务；
-- 「设置」页显示计时器状态和触发时间。用 `favsentinel schedule` 查看上一轮结果，记录保存在 `~/.config/favsentinel/last_run.json`。
+- **手动任务优先**：两者靠跨平台文件锁互斥，定时扫描撞上正在跑的手动扫描/备份时，这一轮直接跳过（日志里记一行「跳过」），不排队、不打断手动任务；
+- 「设置」页显示定时状态和下次触发时间。用 `favsentinel schedule` 查看上一轮结果，记录保存在配置目录的 `last_run.json`。
 
 ## 开发
 
@@ -137,9 +163,11 @@ src/favsentinel/
   scan.py       扫描对账 + 状态机 + 导出快照
   backup.py     备份盘点：账本解析、目录扫描、来源认领、「还要下什么」的盘算
   downloader.py yt-dlp 子进程封装、cookie 桥接、下载流水
-  scheduler.py  常驻定时扫描：systemd 用户 timer 的生成/安装/卸载
+  scheduler.py  常驻定时扫描：Linux systemd 用户 timer / Windows 任务计划程序的安装与状态查询
   jobs.py       定时任务本体：扫描 → 补备份 → 通知（含互斥锁与上轮记录）
-  notify.py     桌面通知（notify-send 薄封装，无图形环境时静默跳过）
+  notify.py     桌面通知（Linux `notify-send` / Windows 系统原生 Toast 通知）
+  applog.py     全局应用日志轮转（`app.log`）与崩溃记录（`crash.log`）
+  platform_ops.py 跨平台文件锁、子进程控制、工具名与路径隔离层
   desktop.py    PySide6 QtWidgets 桌面、单实例、后台任务、退出管理
   desktop_flows.py 桌面与手动定时共用的业务流程（认证预检、扫描/备份编排、纯格式化；无 Qt 依赖）
   desktop_pages.py 收藏夹管理、扫描选择和最近变化
@@ -155,9 +183,14 @@ src/favsentinel/
 
 ## 桌面分发
 
-`.github/workflows/desktop.yml` 在 Ubuntu 22.04 构建 Linux x86_64 AppImage，包含 QtWidgets、Python、独立 yt-dlp 和 ffmpeg，并把 Qt xcb 平台插件靠 dlopen 现找的 `libxcb-cursor/icccm/keysyms/shape/util` 一并放进 `usr/lib`（否则干净系统双击会报 `could not load the Qt platform plugin "xcb"`）。CI 先用离屏单测，再用 `xvfb-run` 真起窗口 10 秒做门禁。通过 Actions 手动触发或推送 `v*` 标签触发，产物位于 Actions artifacts（不自动发布 Release）。运行仍需要桌面 Linux 的图形驱动、X11/Wayland 会话、`libegl1`/`libopengl0`/`libxkbcommon-x11-0` 等基础系统库和 glibc ≥ 2.35。定时依赖 systemd 用户会话，通知使用系统 `notify-send`。
+Linux 与 Windows 采用两套各自独立优化的打包脚本与 CI 流水线（通过 Actions 手动触发或推送 `v*` 标签构建，产物位于 Actions artifacts，不自动发布 Release）：
 
-本机构建：安装 `.[desktop,build]` 与 `imageio-ffmpeg`，下载上游 `yt-dlp_linux`，执行 `python packaging/build.py --output <仓库外构建目录> --ytdlp <下载器路径>`；生成的 AppDir 再用 appimagetool 封装。将 AppImage 放到长期固定的位置再启用定时；移动或改名后，在设置中重新保存定时配置以更新路径。系统缺 FUSE 时直接双击会报错，改用 `.AppImage --appimage-extract-and-run` 启动即可。
+- **Linux（`.github/workflows/desktop.yml` + `packaging/build.py`）**：在 Ubuntu 22.04 构建 `FavSentinel-x86_64.AppImage`，包含 QtWidgets、Python、独立 `yt-dlp` 和 `ffmpeg`，并把 Qt xcb 平台插件靠 dlopen 现找的 `libxcb-cursor/icccm/keysyms/shape/util` 一并放进 `usr/lib`。CI 先跑离屏单测，再用 `xvfb-run` 真起窗口 10 秒做门禁。运行需要桌面 Linux 的图形驱动、X11/Wayland 会话、`libegl1`/`libopengl0`/`libxkbcommon-x11-0` 等基础系统库和 glibc ≥ 2.35；定时依赖 systemd 用户会话，通知使用 `notify-send`。
+  - 本机构建：安装 `.[desktop,build]` 与 `imageio-ffmpeg`，下载上游 `yt-dlp_linux`，执行 `python packaging/build.py --output <仓库外构建目录> --ytdlp <下载器路径>`，再用 `appimagetool` 封装。系统缺 FUSE 时改用 `.AppImage --appimage-extract-and-run` 启动。
+- **Windows（`.github/workflows/windows.yml` + `packaging/build_windows.py`）**：在 Windows x64 构建独立便携压缩包 `FavSentinel-Windows-x86_64.zip`（含 `SHA256SUMS`），使用 PyInstaller `--windowed --onedir` 生成带多尺寸应用图标的 `FavSentinel.exe`，并随包携带 `certifi` 根证书、独立 `yt-dlp.exe`、`ffmpeg.exe` 与第三方许可说明。定时任务使用 Windows 任务计划程序，桌面通知使用系统原生 Toast。
+  - 本机构建：安装 `.[desktop,build]` 与 `imageio-ffmpeg`，下载上游 `yt-dlp.exe`，执行 `python packaging/build_windows.py --output <仓库外构建目录> --ytdlp <yt-dlp.exe 路径>`。
+
+无论哪个平台，都请将安装包放到长期固定的位置后再启用定时任务；移动或改名后，在设置中重新保存定时配置即可更新任务路径。
 
 远程构建、干净机器安装及真实账号全流程仍需验收；本地冻结启动检查不能代替这些验收。
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sys
+
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import (
     QColor,
@@ -61,15 +63,25 @@ TONES = {
     "info": (ACCENT_SOFT, ACCENT_HOVER, "#DCD5FD"),
 }
 
-FONT_STACK = [
-    "Noto Sans CJK SC",
-    "Source Han Sans SC",
-    "Noto Sans SC",
-    "HarmonyOS Sans SC",
-    "Microsoft YaHei",
-    "WenQuanYi Micro Hei",
-    "DejaVu Sans",
-]
+FONT_STACK = (
+    [
+        "Microsoft YaHei UI",
+        "Microsoft YaHei",
+        "Segoe UI",
+        "Noto Sans SC",
+        "SimSun",
+    ]
+    if sys.platform == "win32"
+    else [
+        "Noto Sans CJK SC",
+        "Source Han Sans SC",
+        "Noto Sans SC",
+        "HarmonyOS Sans SC",
+        "Microsoft YaHei",
+        "WenQuanYi Micro Hei",
+        "DejaVu Sans",
+    ]
+)
 
 
 # ---- 全局样式 -------------------------------------------------------------

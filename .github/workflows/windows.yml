@@ -1,0 +1,79 @@
+name: Windows desktop build
+on:
+  workflow_dispatch:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: python -m pip install '.[desktop]' ruff
+      - name: Lint
+        run: python -m ruff check src tests packaging
+      - name: Offline tests (Windows)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m unittest discover -s tests -v
+
+  package-windows:
+    needs: [test-windows]
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install build dependencies
+        run: python -m pip install '.[desktop,build]' imageio-ffmpeg
+      - name: Fetch Windows yt-dlp and licenses
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "favsentinel-win"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $ytdlp = Join-Path $dir "yt-dlp.exe"
+          $license = Join-Path $dir "yt-dlp-licenses.txt"
+          Invoke-WebRequest -Uri "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" -OutFile $ytdlp
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/yt-dlp/yt-dlp/master/THIRD_PARTY_LICENSES.txt" -OutFile $license
+          $ver = (& $ytdlp --version).Trim()
+          $sha = (Get-FileHash -Algorithm SHA256 $ytdlp).Hash.ToLower()
+          @(
+            "fetched_at=$([DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'))"
+            "yt-dlp_version=$ver"
+            "yt-dlp_exe_sha256=$sha"
+          ) | Set-Content -Encoding UTF8 (Join-Path $dir "tools-checksums.txt")
+          Get-Content (Join-Path $dir "tools-checksums.txt")
+      - name: Build Windows portable package
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "favsentinel-win"
+          python packaging/build_windows.py --output $dir --ytdlp (Join-Path $dir "yt-dlp.exe") --ytdlp-license (Join-Path $dir "yt-dlp-licenses.txt")
+      - name: Smoke test bundled binaries
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "favsentinel-win"
+          $bundle = Join-Path $dir "FavSentinel-Windows-x86_64"
+          foreach ($rel in @("FavSentinel.exe", "_internal\certifi\cacert.pem", "notices\VERSIONS.txt", "tools\yt-dlp.exe", "tools\ffmpeg.exe")) {
+            if (-not (Test-Path (Join-Path $bundle $rel))) {
+              throw "Missing bundled file: $rel"
+            }
+          }
+          & (Join-Path $bundle "tools\yt-dlp.exe") --version
+          & (Join-Path $bundle "tools\ffmpeg.exe") -version | Select-Object -First 1
+          Get-Content (Join-Path $dir "SHA256SUMS")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FavSentinel-Windows-x86_64
+          path: |
+            ${{ runner.temp }}/favsentinel-win/FavSentinel-Windows-x86_64.zip
+            ${{ runner.temp }}/favsentinel-win/SHA256SUMS
+            ${{ runner.temp }}/favsentinel-win/tools-checksums.txt

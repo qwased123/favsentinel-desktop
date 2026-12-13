@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -57,7 +58,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import hostenv, theme
+from . import api, hostenv, theme
 from .desktop_common import BACKUP_LABELS
 from .backup import human_size as fmt_bytes  # 与 CLI、下载日志同一套字节格式化
 from .theme import STATE_LABEL, STATE_TONE, apply_theme  # noqa: F401  （desktop.py 从这里导入，保持旧入口）
@@ -181,13 +182,24 @@ def open_local_path(path) -> tuple[bool, str]:
     target = Path(str(path)).expanduser()
     if not target.exists():
         return False, f"路径不存在：{target}"
+    if sys.platform == "win32":
+        try:
+            os.startfile(str(target))  # type: ignore[attr-defined]
+            return True, str(target)
+        except OSError:
+            pass
+        if QDesktopServices.openUrl(QUrl.fromLocalFile(str(target))):
+            return True, str(target)
+        return False, f"系统没有打开这个路径：{target}"
     if _xdg_open(str(target)) or QDesktopServices.openUrl(QUrl.fromLocalFile(str(target))):
         return True, str(target)
     return False, f"系统没有打开这个路径：{target}"
 
 
 def open_url(url: str) -> bool:
-    """打开外部链接；冻结态同样走 xdg-open，别把捆绑库带进浏览器。"""
+    """打开外部链接；Linux 冻结态走 xdg-open 避免带入捆绑库，Windows 直接走系统默认浏览器。"""
+    if sys.platform == "win32":
+        return bool(QDesktopServices.openUrl(QUrl(str(url))))
     return _xdg_open(str(url)) or bool(QDesktopServices.openUrl(QUrl(str(url))))
 
 
@@ -513,7 +525,9 @@ class _CoverJob(QRunnable):
             )
             limit = 2 * 1024 * 1024
             # 4 秒够取一张封面；超时再长，关窗时线程池析构会跟着卡住
-            with urllib.request.urlopen(request, timeout=4) as response:
+            ctx = api.ssl_context()
+            open_kw = {"context": ctx} if ctx is not None else {}
+            with urllib.request.urlopen(request, timeout=4, **open_kw) as response:
                 content_type = (response.headers.get("Content-Type") or "").split(";")[0].strip().lower()
                 if content_type and not content_type.startswith("image/"):
                     raise ValueError(f"封面返回的不是图片（{content_type}）")

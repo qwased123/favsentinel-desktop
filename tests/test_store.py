@@ -108,6 +108,7 @@ class MissingRuleTests(unittest.TestCase):
 
 
 class FileModeTests(unittest.TestCase):
+    @unittest.skipIf(sys.platform == "win32", "POSIX 文件权限位仅适用于非 Windows")
     def test_新库文件权限0600(self):
         path = temp_dir("favsentinel-store-test-") / "state.db"
         conn = store.connect(path)
@@ -319,6 +320,7 @@ class BackupLedgerTests(unittest.TestCase):
         self.assertIsNone(row["avail_code"], "核实过但没问出来，码就该是空")
         self.assertIsNotNone(row["avail_checked_at"])
 
+    @unittest.skipIf(sys.platform == "win32", "POSIX 文件权限位仅适用于非 Windows")
     def test_连接时把残留的wal权限也收紧(self):
         path = temp_dir("favsentinel-wal-") / "state.db"
         conn = store.connect(path)

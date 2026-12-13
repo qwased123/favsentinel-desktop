@@ -16,8 +16,8 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from favsentinel import backup, config, downloader, scan, store
-from support import temp_dir
+from favsentinel import backup, config, downloader, platform_ops, scan, store
+from support import can_create_symlinks, make_py_stub, temp_dir
 
 FAKE = r'''#!/usr/bin/env python3
 """假 yt-dlp：认 --download-archive / -o / --cookies，打印进度，造一个文件出来。"""
@@ -58,7 +58,12 @@ print(f"[download] Destination: {bvid}.f30077.mp4")
 for pct in (25.0, 75.0, 100.0):
     print(f"[download] {pct:5.1f}% of 1.00MiB at 1.00MiB/s ETA 00:01")
 print("[Merger] Merging formats into a file")
-path = outtmpl.replace("%(title).200B", "假视频").replace("%(id)s", bvid).replace("%(ext)s", "mp4")
+path = (
+    outtmpl.replace("%(title).200B", "假视频")
+    .replace("%(title).100B", "假视频")
+    .replace("%(id)s", bvid)
+    .replace("%(ext)s", "mp4")
+)
 os.makedirs(os.path.dirname(path), exist_ok=True)
 with open(path, "wb") as fh:
     fh.write(b"x" * 4096)
@@ -81,9 +86,7 @@ class Base(unittest.TestCase):
         self.root.mkdir(parents=True)
         self.cfg = dict(config.DEFAULT_CONFIG)
         self.cfg["backup_root"] = str(self.root)
-        self.fake = self.home / "fake-ytdlp"
-        self.fake.write_text(FAKE, encoding="utf-8")
-        self.fake.chmod(self.fake.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
+        self.fake = make_py_stub(self.home, "fake-ytdlp", FAKE)
         self.cfg["ytdlp_path"] = str(self.fake)
 
         self.conn = store.connect(tmpdir() / "state.db")
@@ -111,7 +114,8 @@ class TestCookies(unittest.TestCase):
         self.assertTrue(any(ln.startswith(".bilibili.com\t") for ln in text.splitlines()))
         line = [ln for ln in text.splitlines() if ln.endswith("\tSESSDATA\tabc")][0]
         self.assertEqual(line.split("\t")[:4], [".bilibili.com", "TRUE", "/", "TRUE"])
-        self.assertEqual(stat.S_IMODE(d.stat().st_mode), 0o600)
+        if sys.platform != "win32":
+            self.assertEqual(stat.S_IMODE(d.stat().st_mode), 0o600)
 
     def test_临时文件用完就删(self):
         with downloader.cookie_tempfile({"SESSDATA": "abc"}) as p:
@@ -183,7 +187,7 @@ class TestCommand(Base):
         exe.parent.mkdir(parents=True, exist_ok=True)
         exe.write_text("#!/bin/sh\n", encoding="utf-8")
         exe.chmod(0o755)
-        with mock.patch.dict(os.environ, {"HOME": str(self.home)}):
+        with mock.patch.dict(os.environ, {"HOME": str(self.home), "USERPROFILE": str(self.home)}):
             self.assertEqual(
                 downloader.find_ytdlp(dict(self.cfg, ytdlp_path="~/bin/yt-dlp")), [str(exe)]
             )
@@ -212,7 +216,8 @@ class TestDownload(Base):
         self.assertIn("下载完成", msg)
         self.assertEqual(archive.read_text(encoding="utf-8").strip(), "bilibili BV1JhHv6sE1D")
         self.assertEqual(list(out.glob("*[[]BV1JhHv6sE1D].mp4"))[0].stat().st_size, 4096)
-        self.assertTrue(any("cookie 权限 0o600" in ln for ln in lines), lines[:3])
+        if sys.platform != "win32":
+            self.assertTrue(any("cookie 权限 0o600" in ln for ln in lines), lines[:3])
         self.assertTrue(any("75.0%" in ln for ln in lines))
 
     def test_失败时拿到错误原因(self):
@@ -226,16 +231,14 @@ class TestDownload(Base):
 
 
     def test_多P部分失败不被账本跳过掩盖(self):
-        fake = self.home / "multip-ytdlp"
-        fake.write_text(
-            "#!/usr/bin/env python3\n"
+        fake = make_py_stub(
+            self.home,
+            "multip-ytdlp",
             "import sys\n"
             "print('ERROR: 第二P不可用')\n"
             "print('[download] BV1xx411c7mD_p2 has already been recorded in the archive')\n"
             "sys.exit(0)\n",
-            encoding="utf-8",
         )
-        fake.chmod(fake.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
         out = self.root / "音乐收藏夹"
         out.mkdir(parents=True)
         with downloader.cookie_tempfile({"SESSDATA": "x"}) as cf:
@@ -248,31 +251,29 @@ class TestDownload(Base):
 
     def test_备份根里的百分号不会被当成模板字段(self):
         """目录里写了 %(a)s 时，不转义的话 yt-dlp 解析模板会 KeyError，整条下载失败。"""
-        probe = self.home / "probe-ytdlp"
-        probe.write_text(
-            "#!/usr/bin/env python3\n"
-            "import sys\n"
-            "args = sys.argv[1:]\n"
-            "print('[download] 100.0% of 1.00MiB')\n"
-            "open(sys.argv[0] + '.out', 'w', encoding='utf-8').write(args[args.index('-o') + 1])\n",
-            encoding="utf-8",
+        out_marker = self.home / "probe-ytdlp.out"
+        probe = make_py_stub(
+            self.home,
+            "probe-ytdlp",
+            f"import sys\n"
+            f"args = sys.argv[1:]\n"
+            f"print('[download] 100.0% of 1.00MiB')\n"
+            f"open({str(out_marker)!r}, 'w', encoding='utf-8').write(args[args.index('-o') + 1])\n",
         )
-        probe.chmod(0o755)
         cfg = dict(self.cfg, ytdlp_path=str(probe))
         out = self.root / "100%(a)s"
         with downloader.cookie_tempfile({"SESSDATA": "x"}) as cf:
             ok, msg = downloader.download_video(cfg, "BV1JhHv6sE1D", out, out / ".yt-dlp-archive.txt", cf)
-        template = Path(str(probe) + ".out").read_text(encoding="utf-8")
-        self.assertEqual(template, str(out).replace("%", "%%") + "/%(title).200B [%(id)s].%(ext)s")
+        template = out_marker.read_text(encoding="utf-8")
+        cap = "100B" if platform_ops.IS_WINDOWS else "200B"
+        self.assertEqual(template, str(out).replace("%", "%%") + f"/%(title).{cap} [%(id)s].%(ext)s")
         self.assertTrue(ok, msg)
 
 
 class TestTimeout(Base):
     def test_不写输出也会按时超时(self):
         """yt-dlp 一声不吭时读流会一直阻塞，超时必须照样生效。"""
-        silent = self.home / "silent-ytdlp"
-        silent.write_text("#!/bin/sh\nexec sleep 30\n", encoding="utf-8")
-        silent.chmod(silent.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
+        silent = make_py_stub(self.home, "silent-ytdlp", "import time\ntime.sleep(30)\n")
         cfg = dict(self.cfg, ytdlp_path=str(silent))
         out = self.root / "音乐收藏夹"
         started = time.time()
@@ -290,12 +291,13 @@ class TestStopDuringDownload(Base):
     """点「停止」时不该等当前视频下完（最长可能是 1 小时）。"""
 
     def _slow_ytdlp(self) -> str:
-        slow = self.home / "slow-ytdlp"
-        slow.write_text(
-            "#!/bin/sh\nprintf '[download]  10.0%% of 1GiB\\n'\nexec sleep 30\n", encoding="utf-8"
+        return str(
+            make_py_stub(
+                self.home,
+                "slow-ytdlp",
+                "import time\nprint('[download]  10.0% of 1GiB', flush=True)\ntime.sleep(30)\n",
+            )
         )
-        slow.chmod(slow.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
-        return str(slow)
 
     def test_下载中收到停止就停手(self):
         out = self.root / "音乐收藏夹"
@@ -332,31 +334,32 @@ class TestStopDuringDownload(Base):
 
 class TestPartialFiles(Base):
     def _slow_ytdlp(self) -> str:
-        slow = self.home / "slow-ytdlp"
-        slow.write_text(
-            "#!/bin/sh\nprintf '[download]  10.0%% of 1GiB\\n'\nexec sleep 30\n", encoding="utf-8"
+        return str(
+            make_py_stub(
+                self.home,
+                "slow-ytdlp",
+                "import time\nprint('[download]  10.0% of 1GiB', flush=True)\ntime.sleep(30)\n",
+            )
         )
-        slow.chmod(slow.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
-        return str(slow)
 
     def _partial_ytdlp(self) -> str:
-        fake = self.home / "partial-ytdlp"
-        fake.write_text(
-            "#!/usr/bin/env python3\n"
-            "import os, sys\n"
-            "args = sys.argv[1:]\n"
-            "out = args[args.index('-o') + 1]\n"
-            "url = [a for a in args if a.startswith('http')][-1]\n"
-            "bvid = url.rstrip('/').rsplit('/', 1)[-1]\n"
-            "path = out.replace('%(title).200B', 'x').replace('%(id)s', bvid).replace('%(ext)s', 'f30080.mp4')\n"
-            "os.makedirs(os.path.dirname(path), exist_ok=True)\n"
-            "open(path, 'wb').write(b'x' * 100)\n"
-            "print('ERROR: 下到一半断了')\n"
-            "sys.exit(1)\n",
-            encoding="utf-8",
+        return str(
+            make_py_stub(
+                self.home,
+                "partial-ytdlp",
+                "import os, sys\n"
+                "args = sys.argv[1:]\n"
+                "out = args[args.index('-o') + 1]\n"
+                "url = [a for a in args if a.startswith('http')][-1]\n"
+                "bvid = url.rstrip('/').rsplit('/', 1)[-1]\n"
+                "path = out.replace('%(title).200B', 'x').replace('%(title).100B', 'x')"
+                ".replace('%(id)s', bvid).replace('%(ext)s', 'f30080.mp4')\n"
+                "os.makedirs(os.path.dirname(path), exist_ok=True)\n"
+                "open(path, 'wb').write(b'x' * 100)\n"
+                "print('ERROR: 下到一半断了')\n"
+                "sys.exit(1)\n",
+            )
         )
-        fake.chmod(fake.stat().st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
-        return str(fake)
 
     def test_失败留下的半条流会被清掉(self):
         """分离流的画面文件被下一轮盘点当成「有文件」，视频从此永远不再重下。"""
@@ -438,7 +441,7 @@ class TestRunBackup(Base):
             self.add_video(bv)
         ledger = old / ".yt-dlp-archive.txt"
         original = f"bilibili {first}\nbilibili {second}\n"
-        ledger.write_text(original)
+        ledger.write_text(original, encoding="utf-8")
         store.add_external_source(self.conn, mid, str(old))
         self.assertEqual(downloader.run_backup(self.conn, self.cfg, [mid], selected={(mid, first)})["total"], 0)
         for selection in (None, set(), {(mid, first), (mid, second)}):
@@ -447,7 +450,7 @@ class TestRunBackup(Base):
         for expected in (1, 0):
             result = downloader.run_backup(self.conn, self.cfg, [mid], selected={(mid, first)}, force=True)
             self.assertEqual(result["done"], expected)
-        self.assertEqual(ledger.read_text(), original)
+        self.assertEqual(ledger.read_text(encoding="utf-8"), original)
         self.assertEqual(list(old.iterdir()), [ledger])
 
     def test_关联来源离线时不启动下载(self):
@@ -473,7 +476,7 @@ class TestRunBackup(Base):
         for part in (1, 2):
             (directory / f"第{part}段 [{bvid}_p{part}].mp4").write_bytes(f"{bvid}-{part}".encode())
         (directory / f"封面 [{bvid}_p1].jpg").write_bytes(b"cover")
-        archive.write_text(f"bilibili {bvid}_p1\nbilibili {bvid}_p2\n")
+        archive.write_text(f"bilibili {bvid}_p1\nbilibili {bvid}_p2\n", encoding="utf-8")
         return True, "两 P 完成"
 
     def test_单P平铺多P和封面按视频标题归档(self):
@@ -521,6 +524,7 @@ class TestRunBackup(Base):
             self.assertFalse((own / "改过名的合集").exists())
             self.assertEqual(downloader.run_backup(self.conn, self.cfg)["total"], 0)
 
+    @unittest.skipUnless(can_create_symlinks(), "需要符号链接权限")
     def test_多P目录不能沿链接写到其他位置(self):
         bv = "BV11Z421N7qE"
         self.add_video(bv, "同名")
@@ -554,7 +558,7 @@ class TestRunBackup(Base):
         def tracks(cfg, bvid, directory, archive, *args, **kwargs):
             (directory / f"单集 [{bv}].f30080.mp4").write_bytes(b"video")
             (directory / f"单集 [{bv}].f30280.m4a").write_bytes(b"audio")
-            archive.write_text(f"bilibili {bv}\n")
+            archive.write_text(f"bilibili {bv}\n", encoding="utf-8")
             return True, "完成"
 
         with mock.patch.object(downloader, "download_video", side_effect=tracks):
@@ -578,7 +582,7 @@ class TestRunBackup(Base):
         old.mkdir()
         archive = old / ".yt-dlp-archive.txt"
         previous = f"bilibili {bv}\n"
-        archive.write_text(previous)
+        archive.write_text(previous, encoding="utf-8")
         store.upsert_favlist(self.conn, "999", "学习收藏夹")
         store.set_state(self.conn, "999", bv, "present")
         store.add_external_source(self.conn, "999", str(old))
@@ -588,7 +592,7 @@ class TestRunBackup(Base):
         self.assertEqual(len(paths), 1)
         self.assertNotEqual(paths[0].parent, old)
         self.assertEqual(list(old.iterdir()), [archive])
-        self.assertEqual(archive.read_text(), previous)
+        self.assertEqual(archive.read_text(encoding="utf-8"), previous)
         self.assertEqual(backup.plan_all(self.conn, self.root)["totals"]["to_download"], 0)
 
     def test_补下多P保留旧版平铺文件和账本其他行(self):
@@ -638,11 +642,11 @@ class TestRunBackup(Base):
         own.mkdir()
         ledger = own / ".yt-dlp-archive.txt"
         previous = f"bilibili {bv}\n# 保留原行\n"
-        ledger.write_text(previous)
+        ledger.write_text(previous, encoding="utf-8")
         with mock.patch.object(downloader, "_publish_file", side_effect=OSError("空间不足")):
             result = downloader.run_backup(self.conn, self.cfg)
         self.assertEqual(result["failed"], 1)
-        self.assertEqual(ledger.read_text(), previous)
+        self.assertEqual(ledger.read_text(encoding="utf-8"), previous)
         self.assertEqual(list(own.iterdir()), [ledger])
 
     def test_下载失败只清理隔离目录且旧账不变(self):
@@ -651,18 +655,18 @@ class TestRunBackup(Base):
         own = self.root / "音乐收藏夹"
         own.mkdir()
         ledger = own / ".yt-dlp-archive.txt"
-        ledger.write_text(f"bilibili {bv}\n")
+        ledger.write_text(f"bilibili {bv}\n", encoding="utf-8")
         old = own / f"同名 [{bv}].mp4.part"
         old.write_bytes(b"old")
         def failed(cfg, bvid, directory, archive, *args, **kwargs):
             self.assertEqual(directory.parent, own)
             (directory / old.name).write_bytes(b"new")
-            archive.write_text("new")
+            archive.write_text("new", encoding="utf-8")
             return False, "模拟中断"
         with mock.patch.object(downloader, "download_video", side_effect=failed):
             result = downloader.run_backup(self.conn, self.cfg)
         self.assertEqual(result["failed"], 1)
-        self.assertEqual(ledger.read_text(), f"bilibili {bv}\n")
+        self.assertEqual(ledger.read_text(encoding="utf-8"), f"bilibili {bv}\n")
         self.assertEqual(old.read_bytes(), b"old")
         self.assertEqual(set(own.iterdir()), {ledger, old})
 
@@ -673,10 +677,10 @@ class TestRunBackup(Base):
         own.mkdir()
         archive = own / ".yt-dlp-archive.txt"
         old = f"bilibili {bv}_p1\nbilibili {bv}_p2\n"
-        archive.write_text(old)
+        archive.write_text(old, encoding="utf-8")
         result = downloader.run_backup(self.conn, self.cfg)
         self.assertFalse(result["ok"])
-        self.assertEqual(archive.read_text(), old)
+        self.assertEqual(archive.read_text(encoding="utf-8"), old)
         self.assertEqual(result["done"], 0)
 
     def test_没有产物的成功退出不算新备份(self):
@@ -685,17 +689,18 @@ class TestRunBackup(Base):
             result = downloader.run_backup(self.conn, self.cfg)
         self.assertEqual((result["done"], result["failed"]), (0, 1))
 
+    @unittest.skipUnless(can_create_symlinks(), "需要符号链接权限")
     def test_补下载时不写入链接指向的旧账本(self):
         bv = "BV11Z421N7qE"
         self.add_video(bv)
         own = self.root / "音乐收藏夹"
         own.mkdir()
         old = self.home / "archive.txt"
-        old.write_text(f"bilibili {bv}\n")
+        old.write_text(f"bilibili {bv}\n", encoding="utf-8")
         (own / ".yt-dlp-archive.txt").symlink_to(old)
         result = downloader.run_backup(self.conn, self.cfg)
         self.assertFalse(result["ok"])
-        self.assertEqual(old.read_text(), f"bilibili {bv}\n")
+        self.assertEqual(old.read_text(encoding="utf-8"), f"bilibili {bv}\n")
 
     def test_空间不足中停显示原因(self):
         self.add_video("BV11Z421N7qE")

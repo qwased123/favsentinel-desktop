@@ -1,4 +1,4 @@
-"""SQLite 状态库 —— 唯一真相源。
+"""SQLite 状态库 —— 唯一真相源（见 docs/SPEC.md §5）。
 
 - `favlist_video`：按「夹 + 视频」记状态，同一个视频在两个夹里状态互不影响；
 - `event`：所有状态迁移的流水，提醒与「变化区」只读这张表；
@@ -92,7 +92,7 @@ CREATE TABLE IF NOT EXISTS scan (
     verified    INTEGER DEFAULT 0
 );
 
--- 外部「已备份来源」：用户点名认领的老备份目录，只读扫描，程序永不写入
+-- 外部「已备份来源」：用户点名认领的老备份目录，只读扫描，程序永不写入（SPEC §13 例外）
 CREATE TABLE IF NOT EXISTS external_source (
     media_id  TEXT NOT NULL,
     path      TEXT NOT NULL,

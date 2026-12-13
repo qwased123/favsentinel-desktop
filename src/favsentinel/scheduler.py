@@ -1,4 +1,4 @@
-"""常驻定时扫描：交给 systemd 用户级 timer 托管。
+"""常驻定时扫描：交给 systemd 用户级 timer 托管（SPEC §9）。
 
 为什么用 systemd 而不是程序内的定时器：窗口一关、进程一退，进程内定时器就没了；
 systemd --user 的 timer 由系统托管，注销再登录也还在，`Persistent=true` 还能把
@@ -16,17 +16,206 @@ import re
 import shutil
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from . import config, hostenv
+from . import config, hostenv, platform_ops
 
 log = logging.getLogger(__name__)
 
 SERVICE_NAME = "favsentinel-scan.service"
 TIMER_NAME = "favsentinel-scan.timer"
+WIN_TASK_NAME = "FavSentinelScan"
 DEFAULT_TIME = "00:00"
 
 _TIME_RE = re.compile(r"^(\d{1,2})[:：](\d{1,2})$")
+
+
+def _use_windows_scheduler() -> bool:
+    return platform_ops.IS_WINDOWS and not os.environ.get("FAVSENTINEL_SYSTEMD_DIR")
+
+
+def _schtasks(*args: str) -> tuple[bool, str]:
+    exe = shutil.which("schtasks.exe") or shutil.which("schtasks")
+    if not exe:
+        return False, "没找到 schtasks.exe（无法访问 Windows 任务计划程序）"
+    try:
+        proc = subprocess.run(
+            [exe, *args],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+            env=hostenv.host_env(),
+            check=False,
+            **platform_ops.subprocess_kwargs(),
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, f"schtasks 执行失败：{exc}"
+    out = (proc.stdout or "") + (proc.stderr or "")
+    return proc.returncode == 0, out.strip()
+
+
+def _win_exec_parts() -> tuple[str, str]:
+    """Windows 计划任务要运行的 (可执行文件, 参数)：优先使用 pythonw 避免定时弹出黑框。"""
+    if getattr(sys, "frozen", False):
+        return sys.executable, "run-scheduled"
+    exe = Path(sys.executable)
+    pythonw = exe.with_name("pythonw.exe")
+    launcher = str(pythonw if pythonw.is_file() else exe)
+    return launcher, "-m favsentinel run-scheduled"
+
+
+def _win_task_command() -> str:
+    exe, args = _win_exec_parts()
+    return f'"{exe}" {args}'
+
+
+def _parse_win_task_xml(xml_text: str) -> dict:
+    """解析 schtasks /Query /XML，避开中英文系统字段名本地化差异。"""
+    info: dict = {"enabled": True, "time": "", "command": "", "arguments": ""}
+    try:
+        # 去掉 XML 声明前可能混入的 BOM 或非 XML 提示行
+        start = xml_text.find("<Task")
+        if start == -1:
+            return info
+        root = ET.fromstring(xml_text[start:])
+    except ET.ParseError:
+        return info
+    for elem in root.iter():
+        tag = elem.tag.rsplit("}", 1)[-1]
+        text = (elem.text or "").strip()
+        if tag == "Enabled" and text:
+            info["enabled"] = text.lower() == "true"
+        elif tag == "StartBoundary" and "T" in text:
+            hhmm = text.split("T", 1)[1][:5]
+            if len(hhmm) == 5 and hhmm[2] == ":":
+                info["time"] = hhmm
+        elif tag == "Command" and text:
+            info["command"] = text
+        elif tag == "Arguments" and text:
+            info["arguments"] = text
+    return info
+
+
+def _win_status(cfg: dict | None = None) -> dict:
+    cfg = cfg or {}
+    try:
+        shown_time = format_time(*parse_time(cfg.get("schedule_time") or DEFAULT_TIME))
+        bad_time = ""
+    except ScheduleError as exc:
+        shown_time = ""
+        bad_time = str(exc)
+
+    avail = bool(shutil.which("schtasks.exe") or shutil.which("schtasks"))
+    info: dict = {
+        "available": avail,
+        "installed": False,
+        "enabled": None,
+        "active": None,
+        "next": "",
+        "last": "",
+        "time": shown_time,
+        "unit_dir": f"Windows 任务计划程序 (\\{WIN_TASK_NAME})",
+        "service": WIN_TASK_NAME,
+        "timer": WIN_TASK_NAME,
+    }
+    if not avail:
+        info["message"] = "这台机器没有可用的 Windows 任务计划程序，定时扫描装不上"
+    else:
+        ok, xml_out = _schtasks("/Query", "/TN", WIN_TASK_NAME, "/XML")
+        if ok and "<Task" in xml_out:
+            parsed = _parse_win_task_xml(xml_out)
+            info["installed"] = True
+            info["enabled"] = bool(parsed["enabled"])
+            info["active"] = bool(parsed["enabled"])
+            if not info["enabled"]:
+                info["message"] = "任务计划存在，但当前已禁用"
+            else:
+                info["message"] = "定时扫描已开启（Windows 任务计划程序）"
+                if shown_time and parsed["time"] and parsed["time"] != shown_time:
+                    info["time_mismatch"] = True
+                    info["message"] = "系统定时与保存时间不一致，请重新应用。"
+        else:
+            info["message"] = "定时扫描没开"
+    if bad_time:
+        info["time_invalid"] = True
+        info["next"] = ""
+        info["message"] += f"；配置里的时间无效（{bad_time}），没有应用"
+    return info
+
+
+def _win_install(cfg: dict) -> dict:
+    hour, minute = parse_time(cfg.get("schedule_time") or DEFAULT_TIME)
+    hhmm = format_time(hour, minute)
+    ok, out = _schtasks(
+        "/Create",
+        "/F",
+        "/SC",
+        "DAILY",
+        "/TN",
+        WIN_TASK_NAME,
+        "/TR",
+        _win_task_command(),
+        "/ST",
+        hhmm,
+    )
+    if not ok:
+        raise ScheduleError(f"创建 Windows 定时任务失败：{out}")
+    log.info("已安装 Windows 定时扫描：每天 %s", hhmm)
+    return _win_status(cfg)
+
+
+def _win_remove() -> dict:
+    ok, out = _schtasks("/Delete", "/TN", WIN_TASK_NAME, "/F")
+    if not ok:
+        # 已不存在时视作卸载完成
+        exists_ok, _ = _schtasks("/Query", "/TN", WIN_TASK_NAME)
+        if exists_ok:
+            raise ScheduleError(f"删除 Windows 定时任务失败：{out}")
+    log.info("已卸载 Windows 定时扫描")
+    return _win_status()
+
+
+def _win_sync(cfg: dict) -> dict:
+    want = bool(cfg.get("schedule_enabled"))
+    try:
+        hour, minute = parse_time(cfg.get("schedule_time") or DEFAULT_TIME)
+    except ScheduleError as exc:
+        if want:
+            log.warning("定时时间非法，保留现有任务不动：%s", exc)
+            info = _win_status(cfg)
+            info["message"] = f"配置里的定时时间不对（{exc}），定时任务没动"
+            return info
+        hour, minute = None, None
+
+    cur = _win_status(cfg)
+    installed = bool(cur.get("installed"))
+    try:
+        if want and hour is not None:
+            want_time = format_time(hour, minute)
+            ok_xml, xml_out = _schtasks("/Query", "/TN", WIN_TASK_NAME, "/XML") if installed else (False, "")
+            parsed = _parse_win_task_xml(xml_out) if ok_xml else {}
+            want_exe, want_args = _win_exec_parts()
+            up_to_date = (
+                installed
+                and parsed.get("enabled")
+                and parsed.get("time") == want_time
+                and parsed.get("command", "").strip('"').lower() == want_exe.lower()
+                and parsed.get("arguments", "").strip() == want_args
+            )
+            if not up_to_date:
+                return _win_install(cfg)
+        elif not want and installed:
+            return _win_remove()
+    except ScheduleError as exc:
+        log.warning("Windows 定时扫描同步失败：%s", exc)
+        info = _win_status(cfg)
+        info["sync_error"] = True
+        info["message"] = str(exc)
+        return info
+    return _win_status(cfg)
 
 
 class ScheduleError(Exception):
@@ -163,6 +352,8 @@ def systemd_available() -> bool:
 
 
 def status(cfg: dict | None = None) -> dict:
+    if _use_windows_scheduler():
+        return _win_status(cfg)
     cfg = cfg or {}
     d = unit_dir()
     installed = (d / TIMER_NAME).exists() and (d / SERVICE_NAME).exists()
@@ -251,13 +442,17 @@ def discard_units() -> int:
 def apply_config(
     cfg: dict, updates: dict, *, on_progress=None
 ) -> tuple[dict, dict, bool]:
-    """保存本次更新并同步 systemd；失败时恢复原设置。
+    """保存本次更新并同步系统定时服务；失败时恢复原设置。
 
     CLI 的 `schedule on/off` 与桌面设置页共用这一套；返回 (cfg, status, failed)。
     只有「原本没启用、这次开启失败」时才清残留单元：别把用户原有的单元误删。
     """
     old_enabled = bool(cfg.get("schedule_enabled"))
-    timer_existed = (unit_dir() / TIMER_NAME).exists()
+    timer_existed = (
+        bool(_win_status(cfg).get("installed"))
+        if _use_windows_scheduler()
+        else (unit_dir() / TIMER_NAME).exists()
+    )
     original = cfg.copy()
     cfg.update(updates)
     if on_progress:
@@ -297,6 +492,8 @@ def apply_config(
 
 def install(cfg: dict) -> dict:
     """按配置写入并启用单元。cfg 里读 schedule_time / backup_root。"""
+    if _use_windows_scheduler():
+        return _win_install(cfg)
     hour, minute = parse_time(cfg.get("schedule_time") or DEFAULT_TIME)
     if not systemd_available():
         raise ScheduleError("这台机器没有可用的 systemd 用户服务，没法做常驻定时")
@@ -315,6 +512,8 @@ def install(cfg: dict) -> dict:
 
 
 def remove() -> dict:
+    if _use_windows_scheduler():
+        return _win_remove()
     d = unit_dir()
     if not systemd_available():
         raise ScheduleError("无法连接系统定时服务，未关闭定时任务。")
@@ -338,6 +537,8 @@ def sync(cfg: dict) -> dict:
     配置里 schedule_enabled 为真 ⇒ 单元存在、时间一致、ExecStart 也指向当前可执行文件；
     否则单元不该在。AppImage 挪了位置也能靠这里自动纠正（重存一次设置即可）。
     """
+    if _use_windows_scheduler():
+        return _win_sync(cfg)
     want = bool(cfg.get("schedule_enabled"))
     d = unit_dir()
     installed = (d / TIMER_NAME).exists() and (d / SERVICE_NAME).exists()

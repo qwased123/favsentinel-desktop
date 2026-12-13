@@ -22,6 +22,7 @@ def fake_notify_send(body: str) -> Path:
     return path
 
 
+@unittest.skipIf(sys.platform == "win32", "notify-send 仅适用于 Linux（Windows Toast 见 test_windows_compat.py）")
 class TestSend(unittest.TestCase):
     def _send(self, body: str) -> bool:
         exe = fake_notify_send(body)

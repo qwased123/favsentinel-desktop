@@ -83,7 +83,7 @@ class FavlistRowsTests(unittest.TestCase):
         store.set_state(conn, "1", "BV1JhHv6sE1D", "present")
         own = root / "示例"
         own.mkdir()
-        (own / ".yt-dlp-archive.txt").write_text("bilibili BV1JhHv6sE1D\n")
+        (own / ".yt-dlp-archive.txt").write_text("bilibili BV1JhHv6sE1D\n", encoding="utf-8")
         (own / "夹外 [BV1A7GrzKELW].mp4").write_bytes(b"video")
         plan = desktop_flows.backup.plan_for(conn, store.list_favlists(conn)[0], root)
         with patch.object(config, "load_config", return_value={"backup_root": str(root)}):

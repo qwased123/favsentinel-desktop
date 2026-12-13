@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from favsentinel import api, config, jobs, notify, scheduler, store
+from favsentinel import api, config, jobs, notify, platform_ops, scheduler, store
 
 
 class TestParseTime(unittest.TestCase):
@@ -32,6 +33,7 @@ class TestParseTime(unittest.TestCase):
         self.assertEqual(scheduler.format_time(9, 5), "09:05")
 
 
+@unittest.skipIf(sys.platform == "win32", "systemd 单元文本仅适用于 Linux")
 class TestUnitText(unittest.TestCase):
     def test_service_text(self):
         text = scheduler.service_text(backup_root="/tmp/收藏夹备份")
@@ -118,7 +120,7 @@ class SchedulerWithTempDir(unittest.TestCase):
         self.assertTrue(failed)
         self.assertIn("启动失败", info["message"])
         self.assertEqual(cfg["schedule_time"], "00:00")
-        self.assertIn("00:00:00", (scheduler.unit_dir() / scheduler.TIMER_NAME).read_text())
+        self.assertIn("00:00:00", (scheduler.unit_dir() / scheduler.TIMER_NAME).read_text(encoding="utf-8"))
         self.assertTrue(self.active)
 
     def test_关闭失败保留定时单元和配置(self):
@@ -803,7 +805,8 @@ class TestNotify(unittest.TestCase):
             self.assertFalse(notify.send("标题", "正文"))
 
     def test_send_calls_notify_send(self):
-        with mock.patch.object(notify, "available", return_value="/usr/bin/notify-send"), \
+        with mock.patch.object(platform_ops, "IS_WINDOWS", False), \
+             mock.patch.object(notify, "available", return_value="/usr/bin/notify-send"), \
              mock.patch.object(notify, "has_session", return_value=True), \
              mock.patch.object(notify.subprocess, "run") as run:
             run.return_value.returncode = 0  # 真的发成功了

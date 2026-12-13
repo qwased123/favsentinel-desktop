@@ -13,7 +13,7 @@ dependencies = []
 
 [project.optional-dependencies]
 download = ["yt-dlp>=2024.1.1", "imageio-ffmpeg>=0.4.9"]
-desktop = ["PySide6-Essentials>=6.8,<7", "qrcode>=7.4", "pypng>=0.20220715.0"]
+desktop = ["PySide6-Essentials>=6.8,<7", "qrcode>=7.4", "pypng>=0.20220715.0", "certifi>=2024.0.0; sys_platform == 'win32'"]
 build = ["pyinstaller>=6.0"]
 
 [project.scripts]

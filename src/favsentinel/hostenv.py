@@ -1,4 +1,4 @@
-"""给宿主子进程用的环境变量。
+"""给宿主子进程用的环境变量（docs/SPEC.md §10）。
 
 AppImage 的 AppRun 会把随包的 `usr/lib`、PyInstaller 会把 `_internal/` 前置到
 `LD_LIBRARY_PATH`。自带的 notify-send / systemctl / 用户自己的 yt-dlp 不该继承这些

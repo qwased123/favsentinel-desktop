@@ -4,6 +4,7 @@
 - 凭据：`~/.config/favsentinel/credentials.json`（0600，只存本地）
 - 状态库：`~/.config/favsentinel/state.db`
 
+见 docs/SPEC.md §4、§8。
 """
 
 from __future__ import annotations
@@ -11,12 +12,14 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sys
 from datetime import datetime
 from pathlib import Path
 
 from .fileutil import atomic_write_text
 
 APP_NAME = "favsentinel"
+WIN_APP_NAME = "FavSentinel"
 
 log = logging.getLogger(__name__)
 
@@ -62,14 +65,23 @@ def backup_root(cfg: dict | None = None) -> Path | None:
 
 
 def config_dir() -> Path:
-    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    return Path(base) / APP_NAME
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    if xdg:
+        return Path(xdg) / APP_NAME
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        return Path(base) / WIN_APP_NAME
+    return Path.home() / ".config" / APP_NAME
 
 
 def cache_dir() -> Path:
-    """可丢可重建的缓存（视频封面），放 XDG_CACHE_HOME 下。"""
-    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
-    return Path(base) / APP_NAME
+    """可丢可重建的缓存（视频封面），Linux 放 XDG_CACHE_HOME，Windows 放 LocalAppData\\FavSentinel\\cache。"""
+    xdg = os.environ.get("XDG_CACHE_HOME")
+    if xdg:
+        return Path(xdg) / APP_NAME
+    if sys.platform == "win32":
+        return config_dir() / "cache"
+    return Path.home() / ".cache" / APP_NAME
 
 
 def covers_dir() -> Path:

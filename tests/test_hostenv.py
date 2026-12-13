@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from favsentinel import hostenv
 
 
+@unittest.skipIf(sys.platform == "win32", "LD_LIBRARY_PATH 隔离仅适用于 Linux")
 class HostEnvTests(unittest.TestCase):
     def test_非冻结态原样保留(self):
         with patch.dict(os.environ, {"LD_LIBRARY_PATH": "/opt/x:/usr/lib"}, clear=False):

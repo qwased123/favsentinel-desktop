@@ -164,17 +164,19 @@ class TestScanLoginGate(unittest.TestCase):
             os.environ, {"XDG_CONFIG_HOME": directory}
         ):
             conn = store.connect(Path(directory) / "state.db")
-            store.init_db(conn)
-            self.addCleanup(conn.close)
-            store.upsert_favlist(conn, "111", "勾选的")
-            store.set_selected(conn, "111", True)
-            with mock.patch.object(cli, "_open_db", return_value=conn), \
-                 mock.patch.object(cli, "_client", return_value=client), \
-                 contextlib.redirect_stdout(io.StringIO()), \
-                 contextlib.redirect_stderr(io.StringIO()):
-                import argparse
+            try:
+                store.init_db(conn)
+                store.upsert_favlist(conn, "111", "勾选的")
+                store.set_selected(conn, "111", True)
+                with mock.patch.object(cli, "_open_db", return_value=conn), \
+                     mock.patch.object(cli, "_client", return_value=client), \
+                     contextlib.redirect_stdout(io.StringIO()), \
+                     contextlib.redirect_stderr(io.StringIO()):
+                    import argparse
 
-                return cli.cmd_scan(argparse.Namespace(all=False, json=False))
+                    return cli.cmd_scan(argparse.Namespace(all=False, json=False))
+            finally:
+                conn.close()
 
     def test_登录过期在扫描前中止并退非零(self):
         client = ExpiredClient()
@@ -188,20 +190,22 @@ class TestScanLoginGate(unittest.TestCase):
             os.environ, {"XDG_CONFIG_HOME": directory}
         ):
             conn = store.connect(Path(directory) / "state.db")
-            store.init_db(conn)
-            self.addCleanup(conn.close)
-            store.upsert_favlist(conn, "111", "勾选的")
-            store.set_selected(conn, "111", True)
-            out, err = io.StringIO(), io.StringIO()
-            with mock.patch.object(cli, "_open_db", return_value=conn), \
-                 mock.patch.object(cli, "_client", return_value=ExpiredClient()), \
-                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                import argparse
+            try:
+                store.init_db(conn)
+                store.upsert_favlist(conn, "111", "勾选的")
+                store.set_selected(conn, "111", True)
+                out, err = io.StringIO(), io.StringIO()
+                with mock.patch.object(cli, "_open_db", return_value=conn), \
+                     mock.patch.object(cli, "_client", return_value=ExpiredClient()), \
+                     contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    import argparse
 
-                code = cli.cmd_scan(argparse.Namespace(all=False, json=True))
-            self.assertEqual(code, 1)
-            data = json.loads(out.getvalue())
-            self.assertTrue(data["login_required"])
+                    code = cli.cmd_scan(argparse.Namespace(all=False, json=True))
+                self.assertEqual(code, 1)
+                data = json.loads(out.getvalue())
+                self.assertTrue(data["login_required"])
+            finally:
+                conn.close()
             self.assertIn("登录已过期", err.getvalue())
 
     def test_网络错误不误判成登录过期(self):

@@ -1,11 +1,11 @@
 # 第三方组件与许可
 
-FavSentinel 自有代码使用 MIT 许可。通过 pip 安装时，依赖由用户环境提供。Linux AppImage 还包含独立工具、解释器、动态库和插件，分别沿用各自的许可。随包说明位于 `usr/share/doc/favsentinel/`。
+FavSentinel 自有代码使用 MIT 许可。通过 pip 安装时，依赖由用户环境提供。Linux AppImage 与 Windows 便携包还包含独立工具、解释器、动态库和插件，分别沿用各自的许可。随包说明分别位于 Linux 产物 `usr/share/doc/favsentinel/` 与 Windows 产物 `notices/`。
 
 ## yt-dlp
 
 - 下载时以子进程调用。上游仓库和 PyPI 包采用 Unlicense。
-- AppImage 使用官方 `yt-dlp_linux`。上游将 PyInstaller 打包的独立程序整体标为 GPL-3.0-or-later。分发时请核对对应版本的[许可说明](https://github.com/yt-dlp/yt-dlp#licensing)和 [THIRD_PARTY_LICENSES.txt](https://github.com/yt-dlp/yt-dlp/blob/master/THIRD_PARTY_LICENSES.txt)。
+- Linux AppImage 使用官方 `yt-dlp_linux`，Windows 便携包使用官方 `yt-dlp.exe`。上游将 PyInstaller 打包的独立程序整体标为 GPL-3.0-or-later。分发时请核对对应版本的[许可说明](https://github.com/yt-dlp/yt-dlp#licensing)和 [THIRD_PARTY_LICENSES.txt](https://github.com/yt-dlp/yt-dlp/blob/master/THIRD_PARTY_LICENSES.txt)。
 
 ## FFmpeg
 
@@ -29,10 +29,15 @@ FavSentinel 自有代码使用 MIT 许可。通过 pip 安装时，依赖由用�
 - https://pyinstaller.org/en/stable/license.html
 - 构建工具，冻结应用包含其引导程序，适用上游的引导程序例外条款。
 
+## certifi — MPL-2.0（Windows 便携包）
+
+- https://github.com/certifi/python-certifi
+- Windows 便携包随包提供 Mozilla 根证书集合，用于在全新 Windows 环境中校验 HTTPS 证书。
+
 ## Python 与系统库
 
 - [CPython](https://docs.python.org/3/license.html) 解释器及标准库使用 PSF 许可并包含第三方声明。
-- 构建脚本显式复制 XCB 的 cursor、icccm、keysyms、shape、util 库。另需检查 PyInstaller 自动收集的系统库及 AppImage 运行时。
+- Linux AppImage 构建脚本显式复制 XCB 的 cursor、icccm、keysyms、shape、util 库；另需检查 PyInstaller 自动收集的系统库及 AppImage 运行时。Windows 便携包需检查 PyInstaller 收集的 MSVC 运行库。
 
 ## 分发前核对
 

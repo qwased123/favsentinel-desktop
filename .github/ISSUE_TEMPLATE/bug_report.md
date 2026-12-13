@@ -8,7 +8,7 @@ about: 报告使用过程中遇到的故障
 
 ### 环境
 - FavSentinel 版本、安装方式
-- Linux 发行版、桌面环境、X11 或 Wayland
+- 操作系统（Windows 版本，或 Linux 发行版、桌面环境、X11 / Wayland）
 
 ### 复现步骤
 

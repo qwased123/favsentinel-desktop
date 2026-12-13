@@ -17,7 +17,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from favsentinel import api, config, scan, store
-from support import temp_dir
+from support import can_create_symlinks, temp_dir
 
 
 def make_db() -> sqlite3.Connection:
@@ -596,12 +596,12 @@ class TestExport(unittest.TestCase):
         root = temp_dir("favsentinel-export-")
         (root / "夹").mkdir()
         target = scan.export_snapshot(conn, "1234", str(root))
-        failures = json.loads((target / "failures.json").read_text())["failures"]
+        failures = json.loads((target / "failures.json").read_text(encoding="utf-8"))["failures"]
         self.assertEqual({v["state"] for v in failures}, {"removed", "unavailable"})
         self.assertEqual([v["first_known"] for v in failures], [1700000000] * 2)
         self.assertTrue(all(v["removed_at"] and not v["in_favlist"] for v in failures))
         self.assertEqual([v["bvid"] for v in failures if v["archived_at"]], ["BV1"])
-        manifest = json.loads((target / "manifest.json").read_text())
+        manifest = json.loads((target / "manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["counts"]["total"], len(manifest["videos"]))
         self.assertEqual(manifest["counts"]["total"], 2)
         self.assertEqual(store.counts(conn, "1234")["total"], 1)
@@ -621,6 +621,7 @@ class TestExport(unittest.TestCase):
         self.assertEqual((target / "manifest.json").read_bytes(), previous)
         self.assertFalse(list(target.glob(".tmp-*")))
 
+    @unittest.skipUnless(can_create_symlinks(), "需要符号链接权限")
     def test_快照与封面目录不沿软链接写出(self):
         conn = make_db()
         self.addCleanup(conn.close)
@@ -726,7 +727,7 @@ class TestFetchImage(unittest.TestCase):
         limiter = mock.Mock()
         seen = []
 
-        def fake_urlopen(req, timeout):
+        def fake_urlopen(req, timeout, **_kw):
             seen.append(req.full_url)
             return FakeImageResponse(VALID_JPEG)
 

@@ -1,6 +1,6 @@
 """B 站接口层 —— 所有网络请求集中在这里。
 
-设计要点：
+设计要点（见 docs/SPEC.md §7）：
 - 只用标准库 `urllib`，不带第三方依赖；
 - 所有调用走统一的节流器（最小间隔 + 随机抖动），遇风控自动退避；
 - 接口是否需要 WBI 签名集中在 `_raw()` 一处判断，日后要补只改这里。
@@ -13,13 +13,34 @@
 
 from __future__ import annotations
 
+import functools
 import http.client
 import json
 import random
+import ssl
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+
+@functools.lru_cache(maxsize=1)
+def ssl_context() -> ssl.SSLContext | None:
+    """构造带完整公网根证书的 SSL 上下文。
+
+    全新 Windows 11 的系统根证书库默认只有十余张基础证书，且 Python OpenSSL 不会触发
+    Windows CryptoAPI 自动联网补根证书，直接调 urlopen 访问 B 站会报
+    CERTIFICATE_VERIFY_FAILED。这里保留系统默认信任库，同时并入 certifi 的 Mozilla 根证书。
+    """
+    try:
+        import certifi
+    except ImportError:
+        return None
+    ctx = ssl.create_default_context()
+    cafile = certifi.where()
+    if cafile:
+        ctx.load_verify_locations(cafile=cafile)
+    return ctx
 
 API = "https://api.bilibili.com"
 PASSPORT = "https://passport.bilibili.com"
@@ -84,7 +105,7 @@ class RateLimiter:
 
 
 class Budget:
-    """一次扫描内允许的「核实」调用次数上限。"""
+    """一次扫描内允许的「核实」调用次数上限（见 SPEC §7）。"""
 
     def __init__(self, limit: int):
         self.limit = max(0, int(limit))
@@ -143,7 +164,9 @@ class Client:
         if self.cookies:
             req.add_header("Cookie", "; ".join(f"{k}={v}" for k, v in self.cookies.items()))
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            ctx = ssl_context()
+            open_kw = {"context": ctx} if ctx is not None else {}
+            with urllib.request.urlopen(req, timeout=self.timeout, **open_kw) as resp:
                 return resp.status, resp.read(), resp.headers
         except urllib.error.HTTPError as exc:
             body = b""
@@ -167,7 +190,9 @@ class Client:
         # 封面在静态图 CDN 上，别把接口的风控惩罚串行套过来；礼貌最小间隔仍保留
         self.image_limiter.wait(respect_penalty=False)
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            ctx = ssl_context()
+            open_kw = {"context": ctx} if ctx is not None else {}
+            with urllib.request.urlopen(req, timeout=self.timeout, **open_kw) as resp:
                 ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
                 if resp.status != 200 or not ctype.startswith(IMAGE_CONTENT_TYPE):
                     return None

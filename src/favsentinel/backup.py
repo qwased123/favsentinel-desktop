@@ -1,4 +1,4 @@
-"""本地备份盘点与「已备份 / 未备份」比对。
+"""本地备份盘点与「已备份 / 未备份」比对（docs/SPEC.md §5、§6）。
 
 两条硬规则：
 
@@ -242,10 +242,15 @@ def unregister_archive(archive, bvid: str) -> int:
 
 
 DIRNAME_MAX_BYTES = 120  # 目录名上限（字节）：超长标题会让 mkdir 直接 Errno 36
+_WIN_RESERVED_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{i}" for i in range(1, 10)}
+    | {f"LPT{i}" for i in range(1, 10)}
+)
 
 
 def safe_dirname(title: str, media_id: str = "") -> str:
-    """收藏夹标题 → 目录名。去掉路径分隔符与控制字符，空标题退回 media_id。
+    """收藏夹标题 → 目录名。去掉路径分隔符、控制字符与 Windows 保留设备名，空标题退回 media_id。
 
     按 UTF-8 字节截到 120：B 站标题可以很长，整串拿去 mkdir 会 ENAMETOOLONG，
     而 own_dir 那时已经落库，下一次只会反复失败。截断不能切出半个汉字。
@@ -254,6 +259,8 @@ def safe_dirname(title: str, media_id: str = "") -> str:
     cleaned = cleaned.strip(". ")
     if len(cleaned.encode("utf-8")) > DIRNAME_MAX_BYTES:
         cleaned = cleaned.encode("utf-8")[:DIRNAME_MAX_BYTES].decode("utf-8", "ignore").strip(". ")
+    if cleaned and cleaned.split(".", 1)[0].upper() in _WIN_RESERVED_NAMES:
+        cleaned = f"_{cleaned}"
     return cleaned or (safe_dirname(str(media_id)) if media_id else "")
 
 

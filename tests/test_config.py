@@ -28,6 +28,7 @@ class TestLoadConfig(unittest.TestCase):
         config.config_path().write_text(json.dumps(data), encoding="utf-8")
         return config.load_config()
 
+    @unittest.skipIf(sys.platform == "win32", "POSIX 目录权限位仅适用于非 Windows")
     def test_配置目录是0700(self):
         config.ensure_dirs()
         self.assertEqual(stat.S_IMODE(config.config_dir().stat().st_mode), 0o700)

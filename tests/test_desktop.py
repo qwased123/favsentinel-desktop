@@ -2,11 +2,12 @@
 import contextlib
 import os
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from favsentinel import backup, config, downloader, jobs, scan, scheduler, store
+from favsentinel import backup, config, downloader, jobs, platform_ops, scan, scheduler, store
 from favsentinel.desktop_common import Page
 
 
@@ -18,6 +19,7 @@ class FrozenTests(unittest.TestCase):
             self.assertIn('ExecStart="/data/My App/收藏守望.AppImage" run-scheduled', text)
             self.assertNotIn('Environment=PYTHONPATH=', text)
 
+    @unittest.skipIf(sys.platform == "win32", "xdg-open + LD_LIBRARY_PATH 仅适用于 Linux")
     def test_frozen_open_url_uses_host_env(self):
         from favsentinel import desktop_widgets
 
@@ -33,13 +35,15 @@ class FrozenTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'tools').mkdir()
-            for tool in ('yt-dlp', 'ffmpeg'):
+            ytdlp_name = platform_ops.bundled_tool_name('yt-dlp')
+            ffmpeg_name = platform_ops.bundled_tool_name('ffmpeg')
+            for tool in (ytdlp_name, ffmpeg_name):
                 (root / 'tools' / tool).touch()
             with patch('sys.frozen', True, create=True), patch('sys.executable', str(root / 'favsentinel')), patch.object(downloader.shutil, 'which', return_value=None):
-                self.assertEqual(downloader.find_ytdlp(), [str(root / 'tools/yt-dlp')])
+                self.assertEqual(downloader.find_ytdlp(), [str(root / 'tools' / ytdlp_name)])
                 cmd = downloader.build_base_cmd({}, root / 'cookie')
-                self.assertEqual(cmd[cmd.index('--ffmpeg-location') + 1], str(root / 'tools/ffmpeg'))
-                (root / 'tools/yt-dlp').unlink()
+                self.assertEqual(cmd[cmd.index('--ffmpeg-location') + 1], str(root / 'tools' / ffmpeg_name))
+                (root / 'tools' / ytdlp_name).unlink()
                 with self.assertRaises(downloader.DownloadError):
                     downloader.find_ytdlp()
 
@@ -52,25 +56,27 @@ def _open_window(seed=None):
 
     from favsentinel.desktop import MainWindow
 
-    with tempfile.TemporaryDirectory() as directory, patch.dict(
-        os.environ, {'XDG_CONFIG_HOME': directory, 'XDG_CACHE_HOME': os.path.join(directory, 'cache')}
-    ):
-        config.ensure_dirs()
-        conn = store.connect(config.db_path())
-        store.init_db(conn)
-        try:
-            if seed is not None:
-                seed(conn)
-        finally:
-            conn.close()
-        window = MainWindow()
-        try:
-            yield window, directory
-        finally:
-            window.close()
-            window.deleteLater()
-            QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-            QApplication.processEvents()
+    with tempfile.TemporaryDirectory() as raw_dir:
+        directory = str(Path(raw_dir).resolve())
+        with patch.dict(
+            os.environ, {'XDG_CONFIG_HOME': directory, 'XDG_CACHE_HOME': os.path.join(directory, 'cache')}
+        ):
+            config.ensure_dirs()
+            conn = store.connect(config.db_path())
+            store.init_db(conn)
+            try:
+                if seed is not None:
+                    seed(conn)
+            finally:
+                conn.close()
+            window = MainWindow()
+            try:
+                yield window, directory
+            finally:
+                window.close()
+                window.deleteLater()
+                QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+                QApplication.processEvents()
 
 @unittest.skipUnless(__import__('importlib.util', fromlist=['find_spec']).find_spec('PySide6'), 'desktop extras not installed')
 
@@ -420,7 +426,11 @@ class DesktopTests(unittest.TestCase):
             try:
                 self.assertFalse(second.is_primary)
                 self.assertIsNone(second._lock_fd)
-                self.assertTrue(socket_path.exists(), '第二个实例不许删掉主实例的 socket 文件')
+                if isinstance(socket_path, Path):
+                    self.assertTrue(socket_path.exists(), '第二个实例不许删掉主实例的 socket 文件')
+                else:
+                    self.assertIsNotNone(first.server)
+                    self.assertTrue(first.server.isListening(), '第二个实例不许关闭主实例的命名管道')
             finally:
                 second.close()
             self.assertIsNotNone(first._lock_fd, '第二个实例不许抢走锁')

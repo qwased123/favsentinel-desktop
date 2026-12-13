@@ -13,17 +13,12 @@ import threading
 import time
 from pathlib import Path
 
-try:
-    import fcntl
-except ImportError:  # Windows 没有 flock，退回旧的无锁探测
-    fcntl = None  # type: ignore[assignment]
-
 from PySide6.QtCore import QEvent, QObject, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QDialog, QFrame, QLabel, QPushButton, QVBoxLayout
 
-from . import api, config, theme
+from . import api, config, platform_ops, theme
 from .desktop_flows import exc_text as _exc_text
 
 log = logging.getLogger(__name__)
@@ -115,21 +110,21 @@ class SingleInstance(QObject):
             )
         try:
             directory.mkdir(parents=True, exist_ok=True)
-            os.chmod(directory, 0o700)
+            if not platform_ops.IS_WINDOWS:
+                os.chmod(directory, 0o700)
         except OSError:
             directory = Path(tempfile.gettempdir())
         self.directory = directory
 
-        # 用完整路径，socket 落在 0700 的私有目录里，不跟 /tmp 混在一起。
-        self.socket_path = directory / self.name
+        # Linux 用 0700 目录下的完整路径 socket；Windows QLocalServer 走命名管道（\\.\pipe\<name>），
+        # 传带盘符的路径反而容易失败，直接用短管道名即可。
+        self.socket_path: Path | str = self.name if platform_ops.IS_WINDOWS else (directory / self.name)
         self._lock_fd: int | None = None
-        # 先抢排他文件锁：锁在进程活着期间一直持有，退出（含 SIGKILL）时内核释放。
+        # 先抢排他文件锁：锁在进程活着期间一直持有，退出（含强杀）时内核释放。
         # 只有抢到锁的进程才 removeServer 残留 socket 并 listen，两个进程不会再各删各的。
-        if fcntl is not None and not self._acquire_lock():
+        if not self._acquire_lock():
             # 主实例可能刚拿到锁、socket 还没 listen，给 1s 重试；连不上就安静退出。
             self._wake_primary()
-            return
-        if fcntl is None and self._wake_primary(0.0):
             return
 
         QLocalServer.removeServer(str(self.socket_path))
@@ -137,28 +132,29 @@ class SingleInstance(QObject):
         server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
         server.newConnection.connect(self._on_new_connection)
         self.is_primary = bool(server.listen(str(self.socket_path)))
-        if not self.is_primary:
+        if not self.is_primary and not platform_ops.IS_WINDOWS:
             # 极少数文件系统不支持长 socket 路径时，退回 Qt 的默认临时目录。
             self.socket_path = Path(tempfile.gettempdir()) / self.name
             QLocalServer.removeServer(str(self.socket_path))
             self.is_primary = bool(server.listen(str(self.socket_path)))
         if self.is_primary:
             self.server = server
-            try:
-                os.chmod(self.socket_path, 0o600)
-            except OSError:
-                pass
+            if not platform_ops.IS_WINDOWS:
+                try:
+                    os.chmod(self.socket_path, 0o600)
+                except OSError:
+                    pass
 
     def _acquire_lock(self) -> bool:
         """拿到锁文件上的排他锁才是主实例；锁文件残留无所谓，锁随进程释放。"""
         try:
             fd = os.open(self.directory / f"{self.name}.lock", os.O_RDWR | os.O_CREAT, 0o600)
         except OSError as exc:
-            # ponytail: 锁文件建不出来就退回旧的无锁行为，只在这个坏目录里有竞态
+            # 锁文件建不出来就退回旧的无锁行为，只在这个坏目录里有竞态
             log.warning("单实例锁不可用，按无锁启动：%s", exc)
             return True
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            platform_ops.lock_file_nb(fd)
         except OSError:
             os.close(fd)
             return False
@@ -198,6 +194,10 @@ class SingleInstance(QObject):
             self.server = None
         if self._lock_fd is not None:
             # 先收拾 socket 再放锁，避免下一个主实例在清理前就 listen。
+            try:
+                platform_ops.unlock_file(self._lock_fd)
+            except OSError:
+                pass
             os.close(self._lock_fd)
             self._lock_fd = None
 
@@ -535,3 +535,5 @@ class LoginDialog(SheetDialog):
 # ---------------------------------------------------------------------------
 # 主窗口
 # ---------------------------------------------------------------------------
+
+

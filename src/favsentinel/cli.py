@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import sys
 import traceback
 from pathlib import Path
 
-from . import __version__, api, backup, config, downloader, jobs, notify, scan, scheduler, store
+from . import __version__, api, applog, backup, config, downloader, jobs, notify, scan, scheduler, store
 
 
 def _client() -> api.Client:
@@ -55,8 +56,11 @@ def _close_db_conns() -> None:
 
 
 def cmd_desktop(args) -> int:
-    # 没有图形会话时 Qt 会直接 SIGABRT（rc=134 还留 core dump），启动前先看环境
-    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+    # Linux 没有图形会话时 Qt 会直接 SIGABRT（rc=134 还留 core dump），启动前先看环境；
+    # Windows / macOS 不使用 DISPLAY / WAYLAND_DISPLAY。
+    if sys.platform.startswith("linux") and not (
+        os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
+    ):
         print(
             "这台机器没有图形会话，桌面窗口起不来；用 backup、scan 这些子命令，或接上显示器再试。",
             file=sys.stderr,
@@ -356,7 +360,8 @@ def cmd_schedule(args) -> int:
     print(f"常驻定时扫描：{state}（每天 {day_time}）")
     if info.get("message"):
         print(f"状态：{info['message']}")
-    print(f"systemd 用户服务可用：{'是' if info.get('available') else '否'}")
+    backend_label = "Windows 任务计划程序可用" if sys.platform == "win32" else "systemd 用户服务可用"
+    print(f"{backend_label}：{'是' if info.get('available') else '否'}")
     print(
         f"单元已安装：{'是' if info.get('installed') else '否'}；"
         f"已启用：{_flag(info.get('enabled'))}；正在计时：{_flag(info.get('active'))}"
@@ -374,7 +379,12 @@ def cmd_schedule(args) -> int:
 
 def cmd_notify_test(args) -> int:
     if not notify.available():
-        print("✗ 没找到 notify-send（这台机器没有桌面通知）", file=sys.stderr)
+        msg = (
+            "✗ 没有可用的 Windows 通知组件"
+            if sys.platform == "win32"
+            else "✗ 没找到 notify-send（这台机器没有桌面通知）"
+        )
+        print(msg, file=sys.stderr)
         return 2
     ok = notify.send("收藏夹守望：通知测试", "如果你看到这条，说明桌面通知能用。")
     print("✓ 已发出桌面通知" if ok else "✗ 没发出去（可能当前没有图形会话）")
@@ -387,11 +397,30 @@ def cmd_paths(args) -> int:
     print(f"配置文件 ：{config.config_path()}")
     print(f"凭据文件 ：{config.credentials_path()}")
     print(f"状态库   ：{config.db_path()}")
+    print(f"应用日志 ：{applog.app_log_path()}")
     print(f"备份根目录：{cfg.get('backup_root') or '（未设置）'}")
     return 0
 
 
+def _configure_stdio() -> None:
+    """Windows 下统一 UTF-8 输出，并兼容 PyInstaller --windowed 无控制台（stdout/stderr 为 None）。"""
+    for name in ("stdout", "stderr"):
+        stream = getattr(sys, name, None)
+        if stream is None:
+            try:
+                setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))
+            except OSError:
+                pass
+        elif hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _configure_stdio()
+    applog.setup_app_logging()
     argv = list(sys.argv[1:] if argv is None else argv)
     # --debug 写在子命令后面也认（argparse 的全局开关本只能放在子命令前面）
     debug = "--debug" in argv
@@ -467,7 +496,8 @@ def main(argv: list[str] | None = None) -> int:
     except jobs.AlreadyRunning as exc:
         print(str(exc), file=sys.stderr)
         return 1
-    except Exception as exc:  # noqa: BLE001 —— 统一兜底：以前任何意外都是裸 traceback，用户只看得到一屏栈
+    except Exception as exc:  # 统一兜底：记录到 app.log 并给用户可读报错
+        logging.getLogger("favsentinel.cli").exception("命令执行失败")
         if args.debug:
             traceback.print_exc()
         print(f"✗ {exc}", file=sys.stderr)

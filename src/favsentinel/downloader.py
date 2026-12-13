@@ -1,6 +1,7 @@
-"""下载层 —— 只做一件事：把「未备份清单」交给 yt-dlp 下载。
+"""下载层 —— 只做一件事：把「未备份清单」交给 yt-dlp 下载（docs/SPEC.md §10）。
 
-使用 yt-dlp 的 --download-archive 格式，兼容已有下载账本。
+自研边界（SPEC §1）：**下载器不自研**。yt-dlp 成熟、活跃、公有领域（Unlicense），
+且与用户既有 12GB 存档的账本格式（`--download-archive`）同源，所以直接复用。
 
 逐条下载而不是把整个收藏夹 URL 丢给 yt-dlp，是为了能回答「哪一条成功了、哪一条失败、
 失败原因是什么」——排错与提醒都需要这个粒度。
@@ -13,7 +14,6 @@ import os
 import re
 import shlex
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -22,7 +22,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import backup, config, hostenv, store
+from . import backup, config, hostenv, platform_ops, store
 
 PROGRESS = re.compile(r"\[download\]\s+(?P<pct>\d+(?:\.\d+)?)%")
 ERROR_LINE = re.compile(r"^\s*ERROR:\s*(?P<msg>.+)$")
@@ -99,7 +99,7 @@ def find_ytdlp(cfg: dict | None = None) -> list[str]:
     if which:
         return [which]
     if getattr(sys, "frozen", False):
-        bundled = Path(sys.executable).parent / "tools" / "yt-dlp"
+        bundled = Path(sys.executable).parent / "tools" / platform_ops.bundled_tool_name("yt-dlp")
         if bundled.is_file():
             return [str(bundled)]
         raise DownloadError("分发包缺少下载组件 yt-dlp，请重新安装完整的软件包")
@@ -119,7 +119,7 @@ def find_ffmpeg() -> str | None:
     if which:
         return which
     if getattr(sys, "frozen", False):
-        bundled = Path(sys.executable).parent / "tools" / "ffmpeg"
+        bundled = Path(sys.executable).parent / "tools" / platform_ops.bundled_tool_name("ffmpeg")
         if bundled.is_file():
             return str(bundled)
     try:
@@ -133,7 +133,16 @@ def find_ffmpeg() -> str | None:
 def ytdlp_version(cfg: dict | None = None) -> str:
     try:
         cmd = find_ytdlp(cfg) + ["--version"]
-        out = subprocess.run(cmd, capture_output=True, text=True, timeout=60, env=hostenv.host_env())
+        out = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+            env=hostenv.host_env(),
+            **platform_ops.subprocess_kwargs(),
+        )
         return (out.stdout or out.stderr).strip().splitlines()[0] if out.stdout or out.stderr else "未知"
     except (DownloadError, OSError, subprocess.SubprocessError, IndexError) as exc:
         return f"不可用（{exc}）"
@@ -154,7 +163,10 @@ def cookies_to_netscape(cookies: dict, path) -> int:
         lines.append(f".bilibili.com\tTRUE\t/\tTRUE\t{far_future}\t{name}\t{value}")
         n += 1
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
-    Path(path).chmod(0o600)
+    try:
+        Path(path).chmod(0o600)
+    except OSError:
+        pass
     return n
 
 
@@ -163,7 +175,10 @@ def cookie_tempfile(cookies: dict):
     """临时 cookie 文件，用完必删（进程结束/异常都不会留下）。"""
     fd, name = tempfile.mkstemp(prefix="favsentinel-cookies-", suffix=".txt")
     os.close(fd)
-    Path(name).chmod(0o600)
+    try:
+        Path(name).chmod(0o600)
+    except OSError:
+        pass
     try:
         cookies_to_netscape(cookies or {}, name)
         yield Path(name)
@@ -212,7 +227,7 @@ def build_base_cmd(cfg: dict, cookies_file: Path) -> list[str]:
     extra = (cfg.get("extra_ytdlp_args") or "").strip()
     if extra:
         try:
-            cmd += shlex.split(extra)
+            cmd += platform_ops.split_args(extra)
         except ValueError as exc:
             raise DownloadError(f"额外 yt-dlp 参数解析失败：{exc}") from exc
     return cmd
@@ -223,18 +238,7 @@ STOPPED = "已请求停止"
 
 def _kill_tree(proc: subprocess.Popen) -> None:
     """把 yt-dlp 和它拉起来的 ffmpeg 一起收掉：只杀父进程，合流/转码还在继续写盘。"""
-    if hasattr(os, "killpg") and hasattr(os, "getpgid"):
-        try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)  # 先礼
-            try:
-                proc.wait(timeout=3)
-                return
-            except subprocess.TimeoutExpired:
-                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)  # 后兵
-                return
-        except (ProcessLookupError, PermissionError):
-            pass
-    proc.kill()
+    platform_ops.kill_process_tree(proc)
 
 
 def _log_command(cmd: list[str]) -> str:
@@ -265,8 +269,9 @@ def download_video(
     """下一条视频。返回 (是否成功, 说明)。多P视频由 yt-dlp 自己展开。"""
     out_dir.mkdir(parents=True, exist_ok=True)
     # 目录名里的 `%`（用户在备份根里写了 %(x)s 之类）会被 yt-dlp 当成模板字段解析，
-    # 目录部分统一转义成 `%%`，只有我们自己的模板保留占位符
-    out_template = str(out_dir).replace("%", "%%") + "/%(title).200B [%(id)s].%(ext)s"
+    # 目录部分统一转义成 `%%`，只有我们自己的模板保留占位符；Windows 上收紧标题长度以避开 260 字符 MAX_PATH
+    title_cap = "100B" if platform_ops.IS_WINDOWS else "200B"
+    out_template = str(out_dir).replace("%", "%%") + f"/%(title).{title_cap} [%(id)s].%(ext)s"
     cmd = build_base_cmd(cfg, cookies_file) + [
         "--download-archive",
         str(archive),
@@ -278,10 +283,21 @@ def download_video(
     logger.info("RUN %s", _log_command(cmd))
     last = {"line": "", "pct": 0.0, "error": ""}
     started = time.time()
+    dl_env = hostenv.host_env()
+    if platform_ops.IS_WINDOWS:
+        dl_env = dict(os.environ) if dl_env is None else dict(dl_env)
+        dl_env.setdefault("PYTHONUTF8", "1")
+        dl_env.setdefault("PYTHONIOENCODING", "utf-8")
     proc = subprocess.Popen(
-        cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, errors="replace",
-        start_new_session=True,  # 单独一个进程组，才收得掉 yt-dlp 抱起来的 ffmpeg
-        env=hostenv.host_env(),
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        bufsize=1,
+        errors="replace",
+        env=dl_env,
+        **platform_ops.subprocess_kwargs(new_group=True),
     )
     # 读流必须放后台线程：yt-dlp 不写输出时读流会永久阻塞，超时永远等不到
     done = threading.Event()

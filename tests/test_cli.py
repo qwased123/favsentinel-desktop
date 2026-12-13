@@ -160,7 +160,8 @@ class CliSmokeTests(unittest.TestCase):
         self.assertEqual(json.loads(out), {"skipped": "已有任务在跑"})
 
     def test_无图形会话提示中文并退2(self):
-        with patch.dict(os.environ, {"DISPLAY": "", "WAYLAND_DISPLAY": ""}):
+        with patch.object(cli.sys, "platform", "linux"), \
+             patch.dict(os.environ, {"DISPLAY": "", "WAYLAND_DISPLAY": ""}):
             code, out, err = self._run_split()  # 无参数 = 默认桌面窗口
         self.assertEqual(code, 2)
         self.assertIn("图形会话", err)
