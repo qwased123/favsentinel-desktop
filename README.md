@@ -24,7 +24,7 @@
 - **Linux（x86_64 AppImage）**：在下载目录校验并启动：
 
 ```bash
-sha256sum -c SHA256SUMS &&
+sha256sum -c --ignore-missing SHA256SUMS &&
 chmod +x FavSentinel-x86_64.AppImage &&
 ./FavSentinel-x86_64.AppImage
 ```
@@ -192,7 +192,7 @@ Linux 与 Windows 采用两套各自独立优化的打包脚本与 CI 流水线�
 
 无论哪个平台，都请将安装包放到长期固定的位置后再启用定时任务；移动或改名后，在设置中重新保存定时配置即可更新任务路径。
 
-远程构建、干净机器安装及真实账号全流程仍需验收；本地冻结启动检查不能代替这些验收。
+不同桌面环境、显卡驱动或系统权限下若遇到启动或托盘异常，请附带脱敏后的日志摘要到 Issues 反馈。
 
 ## 许可
 

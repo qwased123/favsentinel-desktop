@@ -121,10 +121,12 @@ def _collect_notices(bundle_dir: Path, ytdlp_license: Path | None) -> None:
 
     (notices / "VERSIONS.txt").write_text("\n".join(versions) + "\n", encoding="utf-8")
     (notices / "SOURCES.txt").write_text(
+        "FavSentinel: https://github.com/qwased123/favsentinel-desktop\n"
         "Qt/PySide: https://code.qt.io/pyside/pyside-setup.git\n"
-        "yt-dlp: https://github.com/yt-dlp/yt-dlp (bundled Windows standalone binary)\n"
-        "ffmpeg: https://github.com/imageio/imageio-ffmpeg ; https://ffmpeg.org/download.html\n"
-        "Verify bundled binary build options and source/license obligations before public release.\n",
+        "yt-dlp: https://github.com/yt-dlp/yt-dlp (exact bundled version in yt-dlp-version.txt)\n"
+        "ffmpeg: https://github.com/imageio/imageio-ffmpeg ; https://ffmpeg.org/download.html (build info in ffmpeg-build.txt)\n"
+        "certifi: https://github.com/certifi/python-certifi\n"
+        "See VERSIONS.txt, THIRD_PARTY_NOTICES.md, and licenses/ for bundled component versions and licenses.\n",
         encoding="utf-8",
     )
 

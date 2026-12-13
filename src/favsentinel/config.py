@@ -3,8 +3,6 @@
 - 配置：`~/.config/favsentinel/config.json`
 - 凭据：`~/.config/favsentinel/credentials.json`（0600，只存本地）
 - 状态库：`~/.config/favsentinel/state.db`
-
-见 docs/SPEC.md §4、§8。
 """
 
 from __future__ import annotations

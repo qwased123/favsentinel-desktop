@@ -16,6 +16,12 @@ download = ["yt-dlp>=2024.1.1", "imageio-ffmpeg>=0.4.9"]
 desktop = ["PySide6-Essentials>=6.8,<7", "qrcode>=7.4", "pypng>=0.20220715.0", "certifi>=2024.0.0; sys_platform == 'win32'"]
 build = ["pyinstaller>=6.0"]
 
+[project.urls]
+Homepage = "https://github.com/qwased123/favsentinel-desktop"
+Repository = "https://github.com/qwased123/favsentinel-desktop"
+Issues = "https://github.com/qwased123/favsentinel-desktop/issues"
+Releases = "https://github.com/qwased123/favsentinel-desktop/releases"
+
 [project.scripts]
 favsentinel = "favsentinel.cli:main"
 

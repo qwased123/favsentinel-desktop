@@ -10,6 +10,7 @@ permissions:
 jobs:
   test-windows:
     runs-on: windows-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -28,6 +29,7 @@ jobs:
     needs: [test-windows]
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -42,10 +44,20 @@ jobs:
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           $ytdlp = Join-Path $dir "yt-dlp.exe"
           $license = Join-Path $dir "yt-dlp-licenses.txt"
-          Invoke-WebRequest -Uri "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" -OutFile $ytdlp
-          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/yt-dlp/yt-dlp/master/THIRD_PARTY_LICENSES.txt" -OutFile $license
-          $ver = (& $ytdlp --version).Trim()
+          $ytdlpTag = "2026.12.12"
+          $wantYtdlpSha = "4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6"
+          $wantLicenseSha = "510233b06ab5222b087d3384ac82ee3f369fde9991fb71e08175d88b72383584"
+          Invoke-WebRequest -Uri "https://github.com/yt-dlp/yt-dlp/releases/download/$ytdlpTag/yt-dlp.exe" -OutFile $ytdlp
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/yt-dlp/yt-dlp/$ytdlpTag/THIRD_PARTY_LICENSES.txt" -OutFile $license
           $sha = (Get-FileHash -Algorithm SHA256 $ytdlp).Hash.ToLower()
+          if ($sha -ne $wantYtdlpSha) {
+            throw "yt-dlp.exe SHA256 mismatch: got $sha, expected $wantYtdlpSha"
+          }
+          $licSha = (Get-FileHash -Algorithm SHA256 $license).Hash.ToLower()
+          if ($licSha -ne $wantLicenseSha) {
+            throw "yt-dlp THIRD_PARTY_LICENSES.txt SHA256 mismatch: got $licSha, expected $wantLicenseSha"
+          }
+          $ver = (& $ytdlp --version).Trim()
           @(
             "fetched_at=$([DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'))"
             "yt-dlp_version=$ver"

@@ -39,9 +39,9 @@ FavSentinel 自有代码使用 MIT 许可。通过 pip 安装时，依赖由用�
 - [CPython](https://docs.python.org/3/license.html) 解释器及标准库使用 PSF 许可并包含第三方声明。
 - Linux AppImage 构建脚本显式复制 XCB 的 cursor、icccm、keysyms、shape、util 库；另需检查 PyInstaller 自动收集的系统库及 AppImage 运行时。Windows 便携包需检查 PyInstaller 收集的 MSVC 运行库。
 
-## 分发前核对
+## 源码与许可说明
 
-每次分发都应根据最终产物清点组件，保留对应版本、构建参数、版权声明和许可文本。为适用 GPL 或 LGPL 的组件准备与二进制对应的完整源码、补丁、构建脚本及获取说明，核实 Qt 动态库的替换方式。随包 `SOURCES.txt` 列出上游入口，发布者仍需提供与实际构建对应的材料。
+每次发布的安装包均随包附带组件版本清单（`VERSIONS.txt`）、上游源码入口（`SOURCES.txt`）、`yt-dlp` 版本与第三方许可文本，以及随包 `ffmpeg` 的完整构建信息（`ffmpeg-build.txt`）。对应源码可按 `SOURCES.txt` 与上述上游仓库地址按版本号获取；Qt/PySide6 采用 onedir 动态库布局以保留动态库替换能力。
 
 ---
 
